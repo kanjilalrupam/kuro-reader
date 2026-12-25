@@ -19,6 +19,7 @@ import {
   validateUsername,
 } from "@/lib/auth-validation";
 import { useAuth } from "@/lib/storage";
+import { supabase } from "@/lib/supabase";
 
 export default function LoginPage() {
   const {
@@ -86,11 +87,17 @@ export default function LoginPage() {
     try {
       if (mode === "signin") {
         await signIn(email, password);
+        setPassword("");
         setMessage("Signed in and synced!");
       } else {
         await signUp(email, password, usernameInput);
+        setUsernameInput("");
+        setPassword("");
+        setConfirmPassword("");
+        setShowPassword(false);
+        setMode("signin");
         setMessage(
-          "Account created! Check your email if confirmation is required, or sign in."
+          "Account created! Check your email for the confirmation link, then sign in."
         );
       }
     } catch (err) {
@@ -354,7 +361,24 @@ export default function LoginPage() {
                 </>
               )}
 
-              {error && <p className="text-xs text-red-400">{error}</p>}
+              {error && (
+                <div className="space-y-1.5">
+                  <p className="text-xs text-red-400">{error}</p>
+                  {error.toLowerCase().includes("not confirmed") && email.trim() && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const { error: rErr } = await supabase.auth.resend({ type: "signup", email: email.trim() });
+                        if (rErr) setError(rErr.message);
+                        else setMessage("Confirmation email resent! Check your inbox.");
+                      }}
+                      className="text-xs font-semibold text-indigo-400 hover:text-indigo-300"
+                    >
+                      Resend confirmation email
+                    </button>
+                  )}
+                </div>
+              )}
               {message && <p className="text-xs text-emerald-400">{message}</p>}
 
               <button

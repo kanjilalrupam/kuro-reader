@@ -24,6 +24,7 @@ import {
   validateEmail,
   validateUsername,
 } from "../lib/auth-validation";
+import { supabase } from "../lib/supabase";
 import { useAuth } from "../storage/store";
 
 export function AccountScreen() {
@@ -91,11 +92,17 @@ export function AccountScreen() {
     try {
       if (mode === "signin") {
         await signIn(email, password);
+        setPassword("");
         setMessage("Signed in & synced!");
       } else {
         await signUp(email, password, usernameInput);
+        setUsernameInput("");
+        setPassword("");
+        setConfirmPassword("");
+        setShowPassword(false);
+        setMode("signin");
         setMessage(
-          "Account created! Check your email if confirmation is required, or sign in."
+          "Account created! Check your email for the confirmation link, then sign in."
         );
       }
     } catch (e) {
@@ -199,7 +206,22 @@ export function AccountScreen() {
             </TouchableOpacity>
           )}
 
-          {error && <Text style={styles.error}>{error}</Text>}
+          {error && (
+            <View style={{ gap: 6 }}>
+              <Text style={styles.error}>{error}</Text>
+              {error.toLowerCase().includes("not confirmed") && email.trim().length > 0 && (
+                <TouchableOpacity
+                  onPress={async () => {
+                    const { error: rErr } = await supabase.auth.resend({ type: "signup", email: email.trim() });
+                    if (rErr) setError(rErr.message);
+                    else setMessage("Confirmation email resent! Check your inbox.");
+                  }}
+                >
+                  <Text style={styles.editLink}>Resend confirmation email</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
           {message && <Text style={styles.success}>{message}</Text>}
 
           <TouchableOpacity
@@ -359,7 +381,22 @@ export function AccountScreen() {
             </>
           )}
 
-          {error && <Text style={styles.error}>{error}</Text>}
+          {error && (
+            <View style={{ gap: 6 }}>
+              <Text style={styles.error}>{error}</Text>
+              {error.toLowerCase().includes("not confirmed") && email.trim().length > 0 && (
+                <TouchableOpacity
+                  onPress={async () => {
+                    const { error: rErr } = await supabase.auth.resend({ type: "signup", email: email.trim() });
+                    if (rErr) setError(rErr.message);
+                    else setMessage("Confirmation email resent! Check your inbox.");
+                  }}
+                >
+                  <Text style={styles.editLink}>Resend confirmation email</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
           {message && <Text style={styles.success}>{message}</Text>}
 
           <TouchableOpacity
