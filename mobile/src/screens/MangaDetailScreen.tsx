@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Linking,
   Modal,
   RefreshControl,
   ScrollView,
@@ -17,11 +18,15 @@ import {
   Bookmark,
   BookOpen,
   Check,
+  ExternalLink,
   Globe,
+  Tv,
   Trash2,
   X,
 } from "lucide-react-native";
 import { WebView } from "react-native-webview";
+import { fetchAniListInfo, type AniListMangaInfo } from "../sources/anilist";
+
 import { getMangaDetails } from "../sources/unified";
 import { mangaKey, useLibrary } from "../storage/store";
 import type {
@@ -61,6 +66,8 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
   const [sortDesc, setSortDesc] = useState(true);
   const [expandedDesc, setExpandedDesc] = useState(false);
   const [webViewOpen, setWebViewOpen] = useState(false);
+  const [aniList, setAniList] = useState<AniListMangaInfo | null>(null);
+  
 
   const load = async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -81,6 +88,20 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [manga.sourceId, manga.id]);
+
+  useEffect(() => {
+    const title = details?.title ?? manga.title;
+    if (!title) return;
+    let active = true;
+    void fetchAniListInfo(title).then((info) => {
+      if (active) setAniList(info);
+    });
+    return () => {
+      active = false;
+    };
+  }, [details?.title, manga.title]);
+
+
 
   const sortedChapters = useMemo(() => {
     if (!details) return [];
@@ -167,11 +188,11 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
           }
           ListHeaderComponent={
             <View style={styles.heroWrap}>
-              {details.coverUrl ? (
+              {(details.coverUrl || aniList?.coverUrl) ? (
                 <Image
                   source={{
-                    uri: details.coverUrl,
-                    headers: details.coverHeaders,
+                    uri: details.coverUrl || aniList?.coverUrl || "",
+                    headers: details.coverUrl ? details.coverHeaders : undefined,
                   }}
                   style={styles.backdrop}
                   blurRadius={18}
@@ -183,8 +204,8 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
                 <View style={styles.heroRow}>
                   <Image
                     source={{
-                      uri: details.coverUrl,
-                      headers: details.coverHeaders,
+                      uri: details.coverUrl || aniList?.coverUrl || "",
+                      headers: details.coverUrl ? details.coverHeaders : undefined,
                     }}
                     style={styles.cover}
                   />
@@ -204,6 +225,14 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
                           <Text style={styles.statusText}>{details.status}</Text>
                         </View>
                       )}
+                      {aniList?.averageScore != null && (
+                        <View style={styles.aniBadge}>
+                          <Text style={styles.aniBadgeText}>
+                            AniList {aniList.averageScore}%
+                          </Text>
+                        </View>
+                      )}
+
                     </View>
                   </View>
                 </View>
@@ -300,7 +329,45 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
                   </ScrollView>
                 )}
 
-                <View style={styles.chHeader}>
+                  {aniList?.animeAdaptation && (
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={() => void Linking.openURL(aniList.animeAdaptation!.siteUrl)}
+                    style={styles.animeCard}
+                  >
+                    {aniList.animeAdaptation.coverUrl ? (
+                      <Image
+                        source={{ uri: aniList.animeAdaptation.coverUrl }}
+                        style={styles.animePoster}
+                      />
+                    ) : null}
+                    <View style={styles.animeMeta}>
+                      <View style={styles.animeTagRow}>
+                        <Tv size={12} color="#a5b4fc" />
+                        <Text style={styles.animeTag}>ANIME ADAPTATION</Text>
+                      </View>
+                      <Text numberOfLines={1} style={styles.animeTitle}>
+                        {aniList.animeAdaptation.title}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.animeSub}>
+                        {[
+                          aniList.animeAdaptation.episodes
+                            ? `${aniList.animeAdaptation.episodes} Eps`
+                            : null,
+                          aniList.animeAdaptation.status,
+                          aniList.animeAdaptation.averageScore
+                            ? `★ ${aniList.animeAdaptation.averageScore}%`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" • ")}
+                      </Text>
+                    </View>
+                    <ExternalLink size={16} color="#818cf8" />
+                  </TouchableOpacity>
+                )}
+
+              <View style={styles.chHeader}>
                   <Text style={styles.chCount}>
                     Chapters ({sortedChapters.length})
                   </Text>
@@ -599,4 +666,37 @@ const styles = StyleSheet.create({
     borderBottomColor: "#27272a",
   },
   webBarTitle: { color: "#ffffff", fontSize: 15, fontWeight: "700" },
+  aniBadge: {
+    backgroundColor: "rgba(56,189,248,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(56,189,248,0.35)",
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 5,
+  },
+  aniBadgeText: { color: "#7dd3fc", fontSize: 10, fontWeight: "700" },
+  animeCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: "rgba(24,24,32,0.92)",
+    borderWidth: 1,
+    borderColor: "rgba(99,102,241,0.35)",
+    borderRadius: 14,
+    padding: 10,
+    marginHorizontal: 14,
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  animePoster: {
+    width: 46,
+    height: 64,
+    borderRadius: 8,
+    backgroundColor: "#09090b",
+  },
+  animeMeta: { flex: 1, gap: 3 },
+  animeTagRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  animeTag: { color: "#a5b4fc", fontSize: 10, fontWeight: "800", letterSpacing: 0.6 },
+  animeTitle: { color: "#ffffff", fontSize: 14, fontWeight: "700" },
+  animeSub: { color: "#a1a1aa", fontSize: 11 },
 });

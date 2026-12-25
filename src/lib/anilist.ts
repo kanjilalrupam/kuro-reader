@@ -1,0 +1,183 @@
+export interface AniListAnimeAdaptation {
+  id: number;
+  title: string;
+  romajiTitle?: string;
+  coverUrl: string;
+  bannerUrl?: string;
+  status?: string;
+  episodes?: number | null;
+  averageScore?: number | null;
+  siteUrl: string;
+}
+
+export interface AniListMangaInfo {
+  id: number;
+  title: string;
+  romajiTitle?: string;
+  nativeTitle?: string;
+  coverUrl: string;
+  bannerUrl?: string;
+  averageScore?: number | null;
+  popularity?: number | null;
+  siteUrl: string;
+  animeAdaptation?: AniListAnimeAdaptation | null;
+}
+
+const ANILIST_ENDPOINT = "https://graphql.anilist.co";
+const cache = new Map<string, AniListMangaInfo | null>();
+
+const QUERY = `
+query ($search: String) {
+  Media(search: $search, type: MANGA, sort: SEARCH_MATCH) {
+    id
+    title {
+      english
+      romaji
+      native
+    }
+    coverImage {
+      extraLarge
+      large
+    }
+    bannerImage
+    averageScore
+    popularity
+    siteUrl
+    relations {
+      edges {
+        relationType
+        node {
+          id
+          type
+          title {
+            english
+            romaji
+          }
+          coverImage {
+            extraLarge
+            large
+          }
+          bannerImage
+          status
+          episodes
+          averageScore
+          siteUrl
+        }
+      }
+    }
+  }
+}
+`;
+
+function cleanTitle(raw: string): string {
+  return raw
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export async function fetchAniListInfo(
+  rawTitle: string
+): Promise<AniListMangaInfo | null> {
+  const search = cleanTitle(rawTitle);
+  if (!search) return null;
+
+  const key = search.toLowerCase();
+  if (cache.has(key)) return cache.get(key) ?? null;
+
+  try {
+    const res = await fetch(ANILIST_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        query: QUERY,
+        variables: { search },
+      }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      data?: {
+        Media?: {
+          id: number;
+          title?: { english?: string; romaji?: string; native?: string };
+          coverImage?: { extraLarge?: string; large?: string };
+          bannerImage?: string;
+          averageScore?: number | null;
+          popularity?: number | null;
+          siteUrl?: string;
+          relations?: {
+            edges?: Array<{
+              relationType?: string;
+              node?: {
+                id: number;
+                type?: string;
+                title?: { english?: string; romaji?: string };
+                coverImage?: { extraLarge?: string; large?: string };
+                bannerImage?: string;
+                status?: string;
+                episodes?: number | null;
+                averageScore?: number | null;
+                siteUrl?: string;
+              };
+            }>;
+          };
+        };
+      };
+    };
+
+    const m = json.data?.Media;
+    if (!m) {
+      cache.set(key, null);
+      return null;
+    }
+
+    const edges = m.relations?.edges ?? [];
+    const animeEdge =
+      edges.find(
+        (e) => e.relationType === "ADAPTATION" && e.node?.type === "ANIME"
+      ) ?? edges.find((e) => e.node?.type === "ANIME");
+
+    const animeNode = animeEdge?.node;
+    const animeAdaptation: AniListAnimeAdaptation | null = animeNode
+      ? {
+          id: animeNode.id,
+          title:
+            animeNode.title?.english ||
+            animeNode.title?.romaji ||
+            "Anime Adaptation",
+          romajiTitle: animeNode.title?.romaji,
+          coverUrl:
+            animeNode.coverImage?.extraLarge ||
+            animeNode.coverImage?.large ||
+            "",
+          bannerUrl: animeNode.bannerImage ?? undefined,
+          status: animeNode.status,
+          episodes: animeNode.episodes,
+          averageScore: animeNode.averageScore,
+          siteUrl:
+            animeNode.siteUrl || `https://anilist.co/anime/${animeNode.id}`,
+        }
+      : null;
+
+    const result: AniListMangaInfo = {
+      id: m.id,
+      title: m.title?.english || m.title?.romaji || search,
+      romajiTitle: m.title?.romaji,
+      nativeTitle: m.title?.native,
+      coverUrl: m.coverImage?.extraLarge || m.coverImage?.large || "",
+      bannerUrl: m.bannerImage ?? undefined,
+      averageScore: m.averageScore,
+      popularity: m.popularity,
+      siteUrl: m.siteUrl || `https://anilist.co/manga/${m.id}`,
+      animeAdaptation,
+    };
+
+    cache.set(key, result);
+    return result;
+  } catch {
+    return null;
+  }
+}

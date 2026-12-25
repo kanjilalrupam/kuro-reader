@@ -10,10 +10,14 @@ import {
   BookmarkCheck,
   BookOpen,
   Check,
+  ExternalLink,
   Loader2,
   Trash2,
+  Tv,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { fetchAniListInfo, type AniListMangaInfo } from "@/lib/anilist";
+
 import {
   getCustomSourceHeaders,
   mangaKey,
@@ -48,6 +52,8 @@ function MangaDetailContent() {
   const [sortDesc, setSortDesc] = useState(true);
   const [loadedKey, setLoadedKey] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
+  const [aniList, setAniList] = useState<AniListMangaInfo | null>(null);
+  
 
   const currentKey = `${sourceId}:${mangaId}:${lang}`;
   const loading = loadedKey !== currentKey;
@@ -89,6 +95,20 @@ function MangaDetailContent() {
   }, [sourceId, mangaId, lang, currentKey]);
 
   const details = unified?.primary ?? null;
+
+  useEffect(() => {
+    const title = details?.title;
+    if (!title) return;
+    let active = true;
+    void fetchAniListInfo(title).then((info) => {
+      if (active) setAniList(info);
+    });
+    return () => {
+      active = false;
+    };
+  }, [details?.title]);
+
+
 
   const sortedGroups = useMemo<UnifiedChapterGroup[]>(() => {
     if (!unified) return [];
@@ -158,10 +178,10 @@ function MangaDetailContent() {
         ) : (
           <>
             <div className="relative rounded-2xl overflow-hidden border border-zinc-800 bg-zinc-900/50">
-              {details.coverUrl && (
+              {(details.coverUrl || aniList?.coverUrl) && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={details.coverUrl}
+                  src={details.coverUrl || aniList?.coverUrl || ""}
                   alt=""
                   className="absolute inset-0 w-full h-full object-cover opacity-15 blur-2xl scale-110 pointer-events-none"
                 />
@@ -169,10 +189,10 @@ function MangaDetailContent() {
               <div className="relative p-5 sm:p-8 flex flex-col sm:flex-row gap-6">
                 <div className="w-36 sm:w-44 shrink-0 mx-auto sm:mx-0">
                   <div className="aspect-[3/4] rounded-xl overflow-hidden border border-zinc-700/60 bg-zinc-900 shadow-2xl">
-                    {details.coverUrl ? (
+                    {(details.coverUrl || aniList?.coverUrl) ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={details.coverUrl}
+                        src={details.coverUrl || aniList?.coverUrl || ""}
                         alt={details.title}
                         className="w-full h-full object-cover"
                       />
@@ -191,6 +211,16 @@ function MangaDetailContent() {
                       {details.status && (
                         <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300 capitalize">
                           {details.status}
+                        </span>
+                      )}
+                      {aniList?.averageScore != null && (
+                        <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-[11px] font-semibold text-sky-300">
+                          AniList {aniList.averageScore}%
+                        </span>
+                      )}
+                      {aniList?.averageScore != null && (
+                        <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-[11px] font-semibold text-sky-300">
+                          AniList {aniList.averageScore}%
                         </span>
                       )}
                     </div>
@@ -283,6 +313,47 @@ function MangaDetailContent() {
                 </div>
               </div>
             </div>
+
+            {aniList?.animeAdaptation && (
+              <a
+                href={aniList.animeAdaptation.siteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-4 rounded-2xl border border-indigo-500/30 bg-zinc-900/70 hover:bg-zinc-900 p-3.5 transition"
+              >
+                {aniList.animeAdaptation.coverUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={aniList.animeAdaptation.coverUrl}
+                    alt={aniList.animeAdaptation.title}
+                    className="w-12 h-16 rounded-lg object-cover bg-zinc-950 shrink-0"
+                  />
+                )}
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-400">
+                    <Tv className="w-3.5 h-3.5" />
+                    Anime Adaptation
+                  </div>
+                  <p className="text-sm font-bold text-white truncate mt-0.5">
+                    {aniList.animeAdaptation.title}
+                  </p>
+                  <p className="text-xs text-zinc-400 truncate mt-0.5">
+                    {[
+                      aniList.animeAdaptation.episodes
+                        ? `${aniList.animeAdaptation.episodes} Episodes`
+                        : null,
+                      aniList.animeAdaptation.status,
+                      aniList.animeAdaptation.averageScore
+                        ? `★ ${aniList.animeAdaptation.averageScore}%`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" • ")}
+                  </p>
+                </div>
+                <ExternalLink className="w-4 h-4 text-indigo-400 shrink-0" />
+              </a>
+            )}
 
             <section className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
