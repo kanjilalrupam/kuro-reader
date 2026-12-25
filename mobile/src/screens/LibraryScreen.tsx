@@ -19,7 +19,7 @@ import {
   Sun,
   X,
 } from "lucide-react-native";
-import { applyCachedAniList, enrichWithAniList } from "../sources/anilist";
+import { applyCachedAniList, enrichWithAniList, hydrateAniListCache } from "../sources/anilist";
 import { browseUnified } from "../sources/unified";
 import { useLibrary } from "../storage/store";
 import { useTheme } from "../theme";
@@ -34,6 +34,7 @@ const CATEGORIES: Array<"All" | LibraryCategory> = [
   "Dropped",
 ];
 
+let cachedPopular: MangaItem[] = [];
 const SCREEN_W = Dimensions.get("window").width;
 const COL2_WIDTH = Math.floor((SCREEN_W - 40) / 2);
 
@@ -120,27 +121,34 @@ export function LibraryScreen({ onOpenManga, onGoBrowse }: Props) {
   const [category, setCategory] = useState<"All" | LibraryCategory>("All");
   const [filter, setFilter] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [popular, setPopular] = useState<MangaItem[]>([]);
+  const [popular, setPopular] = useState<MangaItem[]>(cachedPopular);
   const [enrichedMap, setEnrichedMap] = useState<Record<string, MangaItem>>({});
 
   useEffect(() => {
-    const need = list.map((e) => e.manga).filter((m) => m.sourceId !== "anilist");
-    if (need.length === 0) return;
     let active = true;
-    void enrichWithAniList(need, 48).then((res) => {
+    void hydrateAniListCache().then(() => {
       if (!active) return;
-      setEnrichedMap((prev) => {
-        const next = { ...prev };
-        for (const m of res) next[`${m.sourceId}:${m.id}`] = m;
-        return next;
+      const need = list.map((e) => e.manga).filter((m) => m.sourceId !== "anilist");
+      if (need.length === 0) return;
+      void enrichWithAniList(need, 48).then((res) => {
+        if (!active) return;
+        setEnrichedMap((prev) => {
+          const next = { ...prev };
+          for (const m of res) next[`${m.sourceId}:${m.id}`] = m;
+          return next;
+        });
       });
     });
     return () => { active = false; };
   }, [list]);
 
   useEffect(() => {
+    if (cachedPopular.length > 0) return;
     browseUnified({ mode: "popular", format: "all", page: 1 })
-      .then((res) => setPopular(res.items.slice(0, 8)))
+      .then((res) => {
+        cachedPopular = res.items.slice(0, 8);
+        setPopular(cachedPopular);
+      })
       .catch(() => {});
   }, []);
 

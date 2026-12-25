@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 export interface AniListAnimeAdaptation {
   id: number;
   title: string;
@@ -26,6 +27,40 @@ export interface AniListMangaInfo {
 
 const ANILIST_ENDPOINT = "https://graphql.anilist.co";
 const cache = new Map<string, AniListMangaInfo | null>();
+const CACHE_STORAGE_KEY = "kuro.mobile.anilist.meta.v1";
+let cacheHydrated = false;
+
+export async function hydrateAniListCache(): Promise<void> {
+  if (cacheHydrated) return;
+  cacheHydrated = true;
+  try {
+    const raw = await AsyncStorage.getItem(CACHE_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, AniListMangaInfo | null>;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (!cache.has(k)) cache.set(k, v);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function persistAniListCache() {
+  try {
+    const obj: Record<string, AniListMangaInfo | null> = {};
+    let count = 0;
+    for (const [k, v] of cache.entries()) {
+      if (v) {
+        obj[k] = v;
+        count++;
+        if (count >= 250) break;
+      }
+    }
+    void AsyncStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(obj));
+  } catch {
+    // ignore
+  }
+}
 
 const QUERY = `
 query ($search: String) {
@@ -220,6 +255,7 @@ export async function enrichWithAniList<
 >(items: T[], maxItems = 48): Promise<T[]> {
   if (items.length === 0) return items;
 
+  await hydrateAniListCache();
   const targetSlice = items.slice(0, maxItems);
   const uncached: Array<{ idx: number; search: string; key: string }> = [];
 
@@ -308,6 +344,7 @@ export async function enrichWithAniList<
             siteUrl: m.siteUrl || `https://anilist.co/manga/${m.id}`,
           });
         });
+        persistAniListCache();
       }
     } catch {
       // Keep source metadata on network error/timeout

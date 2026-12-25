@@ -13,8 +13,11 @@ import {
   applyCachedAniList,
   enrichWithAniList,
   fetchAniListUserMangaList,
+  hydrateAniListCache,
   type AniListListEntry,
 } from "../sources/anilist";
+
+let cachedAniHistory: AniListListEntry[] = [];
 import { browseUnified } from "../sources/unified";
 import { useAniListAuth, useHistory } from "../storage/store";
 import { useTheme } from "../theme";
@@ -37,15 +40,30 @@ export function HistoryScreen({ onOpenReader, onOpenManga }: Props) {
   const { items, clearHistory } = useHistory();
   const { aniListSession } = useAniListAuth();
   const { colors } = useTheme();
-  const [enrichedLocal, setEnrichedLocal] = useState(items);
-  const [aniListItems, setAniListItems] = useState<AniListListEntry[]>([]);
+  const [enrichedLocal, setEnrichedLocal] = useState(() =>
+    items.map((h) => {
+      if (h.sourceId === "anilist") return h;
+      const m = applyCachedAniList([{ title: h.mangaTitle, coverUrl: h.coverUrl, coverHeaders: h.coverHeaders }])[0];
+      return { ...h, mangaTitle: m.title, coverUrl: m.coverUrl, coverHeaders: m.coverHeaders };
+    })
+  );
+  const [aniListItems, setAniListItems] = useState<AniListListEntry[]>(cachedAniHistory);
   const [openingTitle, setOpeningTitle] = useState<string | null>(null);
 
   useEffect(() => {
-    setEnrichedLocal(items);
-    if (items.length === 0) return;
     let active = true;
-    void enrichWithAniList(
+    void hydrateAniListCache().then(() => {
+      if (!active) return;
+      setEnrichedLocal(
+        items.map((h) => {
+          if (h.sourceId === "anilist") return h;
+          const m = applyCachedAniList([{ title: h.mangaTitle, coverUrl: h.coverUrl, coverHeaders: h.coverHeaders }])[0];
+          return { ...h, mangaTitle: m.title, coverUrl: m.coverUrl, coverHeaders: m.coverHeaders };
+        })
+      );
+      const need = items.filter((h) => h.sourceId !== "anilist");
+      if (need.length === 0) return;
+      void enrichWithAniList(
       items.map((h) => ({
         title: h.mangaTitle,
         coverUrl: h.coverUrl,
@@ -63,6 +81,7 @@ export function HistoryScreen({ onOpenReader, onOpenManga }: Props) {
         }))
       );
     });
+    });
     return () => {
       active = false;
     };
@@ -75,7 +94,10 @@ export function HistoryScreen({ onOpenReader, onOpenManga }: Props) {
     }
     let active = true;
     void fetchAniListUserMangaList(aniListSession.token).then((list) => {
-      if (active) setAniListItems(list);
+      if (active) {
+        cachedAniHistory = list;
+        setAniListItems(list);
+      }
     });
     return () => {
       active = false;
