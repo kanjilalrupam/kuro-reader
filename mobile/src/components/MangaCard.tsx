@@ -1,6 +1,16 @@
 import React from "react";
-import { Image, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import {
+  Dimensions,
+  Image,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import type { MangaItem } from "../types";
+
+const SCREEN_W = Dimensions.get("window").width;
+const CARD_WIDTH = Math.floor((SCREEN_W - 44) / 3);
 
 interface Props {
   manga: MangaItem;
@@ -49,7 +59,7 @@ export function MangaCard({ manga, onPress, subtitle }: Props) {
 
 const styles = StyleSheet.create({
   card: {
-    flex: 1,
+    width: CARD_WIDTH,
     margin: 4,
     borderRadius: 12,
     backgroundColor: "#18181b",
