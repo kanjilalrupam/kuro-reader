@@ -85,8 +85,9 @@ export async function browseMangaDex(params: {
   page: number;
   originalLanguages?: string[];
   groupId?: string;
+  status?: "ongoing" | "completed" | "hiatus" | "cancelled";
 }): Promise<BrowseResult> {
-  const { sourceId, mode, query, page, originalLanguages, groupId } = params;
+  const { sourceId, mode, query, page, originalLanguages, groupId, status } = params;
 
   if (groupId && mode !== "search") {
     const chUrl = new URL(`${API}/chapter`);
@@ -119,8 +120,9 @@ export async function browseMangaDex(params: {
     const mRes = await fetch(mUrl.toString(), { headers: HEADERS });
     if (!mRes.ok) return { items: [], hasNextPage: false, page };
     const mData = (await mRes.json()) as { data: MdManga[] };
+    const mapped = (mData.data ?? []).map((m) => mapManga(m, sourceId));
     return {
-      items: (mData.data ?? []).map((m) => mapManga(m, sourceId)),
+      items: status ? mapped.filter((m) => m.status === status) : mapped,
       hasNextPage: page * 50 < (chData.total ?? 0),
       page,
     };
@@ -142,6 +144,9 @@ export async function browseMangaDex(params: {
     for (const l of originalLanguages) {
       url.searchParams.append("originalLanguage[]", l);
     }
+  }
+  if (status) {
+    url.searchParams.append("status[]", status);
   }
 
   if (mode === "search" && query?.trim()) {

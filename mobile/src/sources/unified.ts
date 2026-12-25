@@ -83,14 +83,18 @@ function normalizeTitle(title: string): string {
     .trim();
 }
 
+export type StatusFilter = "all" | "ongoing" | "completed" | "hiatus" | "cancelled";
+
 export async function browseUnified(params: {
   mode: "popular" | "latest" | "search";
   format: FormatFilter;
+  status?: StatusFilter;
   query?: string;
   page: number;
 }): Promise<BrowseResult> {
-  const { mode, format, query, page } = params;
-  const cacheKey = `${mode}:${format}:${page}:${query?.trim().toLowerCase() ?? ""}`;
+  const { mode, format, status = "all", query, page } = params;
+  const mdStatus = status !== "all" ? status : undefined;
+  const cacheKey = `${mode}:${format}:${status}:${page}:${query?.trim().toLowerCase() ?? ""}`;
   const cached = browseCache.get(cacheKey);
   if (cached && Date.now() - cached.at < BROWSE_TTL_MS) {
     return cached.data;
@@ -108,6 +112,7 @@ export async function browseUnified(params: {
         query,
         page,
         originalLanguages: ["ko"],
+        status: mdStatus,
       })
     );
   }
@@ -120,6 +125,7 @@ export async function browseUnified(params: {
         query,
         page,
         originalLanguages: ["ja"],
+        status: mdStatus,
       })
     );
   }
@@ -132,13 +138,14 @@ export async function browseUnified(params: {
         query,
         page,
         originalLanguages: ["zh", "zh-hk"],
+        status: mdStatus,
       })
     );
   }
 
   if (format === "all") {
     tasks.push(
-      browseMangaDex({ sourceId: "mangadex", mode, query, page })
+      browseMangaDex({ sourceId: "mangadex", mode, query, page, status: mdStatus })
     );
   }
 
@@ -156,6 +163,7 @@ export async function browseUnified(params: {
           query,
           page,
           groupId: g.groupId,
+          status: mdStatus,
         })
       );
     }
@@ -166,17 +174,35 @@ export async function browseUnified(params: {
   const items: MangaItem[] = [];
   let hasNextPage = false;
 
+  const buckets: MangaItem[][] = [];
   for (const res of settled) {
     if (res.status !== "fulfilled") continue;
     if (res.value.hasNextPage) hasNextPage = true;
-    for (const item of res.value.items) {
-      if (format === "manhwa" && !item.isWebtoon) continue;
-      if (format === "manga" && item.isWebtoon) continue;
-      const key = normalizeTitle(item.title) || `${item.sourceId}:${item.id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      items.push(item);
+    const filtered = res.value.items.filter((item) => {
+      if (format === "manhwa" && !item.isWebtoon) return false;
+      if (format === "manga" && item.isWebtoon) return false;
+      if (status !== "all" && item.status !== status) return false;
+      return true;
+    });
+    if (filtered.length > 0) buckets.push(filtered);
+  }
+
+  let idx = 0;
+  let added = true;
+  while (added) {
+    added = false;
+    for (const bucket of buckets) {
+      if (idx < bucket.length) {
+        added = true;
+        const item = bucket[idx];
+        const key = normalizeTitle(item.title) || `${item.sourceId}:${item.id}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          items.push(item);
+        }
+      }
     }
+    idx++;
   }
 
   const result = { items, hasNextPage, page };

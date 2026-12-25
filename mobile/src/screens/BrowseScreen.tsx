@@ -1,7 +1,8 @@
-﻿import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -12,17 +13,19 @@ import {
 } from "react-native";
 import {
   AlertCircle,
+  Check,
   Compass,
   Flame,
   Moon,
-  Sun,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
+  Sun,
   X,
 } from "lucide-react-native";
 import { MangaCard } from "../components/MangaCard";
-import { browseUnified } from "../sources/unified";
+import { browseUnified, type StatusFilter } from "../sources/unified";
 import { useTheme } from "../theme";
 import type { FormatFilter, MangaItem } from "../types";
 
@@ -37,10 +40,19 @@ const FORMATS: Array<[FormatFilter, string]> = [
   ["manhua", "Manhua"],
 ];
 
+const STATUSES: Array<[StatusFilter, string]> = [
+  ["all", "All Status"],
+  ["ongoing", "Ongoing"],
+  ["completed", "Completed"],
+  ["hiatus", "Hiatus"],
+  ["cancelled", "Cancelled"],
+];
+
 export function BrowseScreen({ onOpenManga }: Props) {
   const { mode: themeMode, colors, toggleTheme } = useTheme();
   const [mode, setMode] = useState<"popular" | "latest" | "search">("popular");
   const [format, setFormat] = useState<FormatFilter>("all");
+  const [status, setStatus] = useState<StatusFilter>("all");
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<MangaItem[]>([]);
   const [page, setPage] = useState(1);
@@ -48,31 +60,33 @@ export function BrowseScreen({ onOpenManga }: Props) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
 
   const load = useCallback(
     async (
       targetMode: "popular" | "latest" | "search",
       targetFormat: FormatFilter,
+      targetStatus: StatusFilter,
       targetPage: number,
-      q?: string,
+      targetQuery?: string,
       isRefresh = false
     ) => {
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
       setError(null);
-
       try {
         const res = await browseUnified({
           mode: targetMode,
           format: targetFormat,
+          status: targetStatus,
+          query: targetQuery,
           page: targetPage,
-          query: q,
         });
         setItems((prev) =>
           targetPage === 1 ? res.items : [...prev, ...res.items]
         );
+        setPage(targetPage);
         setHasNextPage(res.hasNextPage);
-        setPage(res.page);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to load catalog");
       } finally {
@@ -84,96 +98,123 @@ export function BrowseScreen({ onOpenManga }: Props) {
   );
 
   useEffect(() => {
-    void load(mode === "search" ? "popular" : mode, format, 1);
+    void load(
+      mode,
+      format,
+      status,
+      1,
+      mode === "search" ? query : undefined
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [format]);
+  }, [mode, format, status]);
 
   function handleSearchSubmit() {
-    const q = query.trim();
-    if (!q) {
+    if (!query.trim()) {
       setMode("popular");
-      void load("popular", format, 1);
-    } else {
-      setMode("search");
-      void load("search", format, 1, q);
+      void load("popular", format, status, 1);
+      return;
     }
+    setMode("search");
+    void load("search", format, status, 1, query.trim());
   }
 
   function handleReset() {
     setQuery("");
     setFormat("all");
+    setStatus("all");
     setMode("popular");
-    void load("popular", "all", 1);
+    void load("popular", "all", "all", 1);
   }
+
+  const activeFilterCount =
+    (format !== "all" ? 1 : 0) + (status !== "all" ? 1 : 0);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.bg }]}>
-      {/* Compact Top Row: Title + Popular/Latest Segmented Toggle */}
+      {/* Modern Header */}
       <View style={styles.topRow}>
         <View style={styles.titleRow}>
-          <Compass size={20} color="#818cf8" />
-          <Text style={[styles.title, { color: colors.text }]}>Browse</Text>
+          <Compass size={21} color="#818cf8" />
+          <Text style={[styles.title, { color: colors.text }]}>Explore</Text>
         </View>
 
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={styles.headerActions}>
           <TouchableOpacity
             onPress={toggleTheme}
-            style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" }}
+            style={[
+              styles.iconSquare,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
           >
-            {themeMode === "dark" ? <Sun size={16} color="#fbbf24" /> : <Moon size={16} color="#4f46e5" />}
+            {themeMode === "dark" ? (
+              <Sun size={16} color="#fbbf24" />
+            ) : (
+              <Moon size={16} color="#4f46e5" />
+            )}
           </TouchableOpacity>
-        <View style={[styles.modeToggle, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <TouchableOpacity
-            onPress={() => {
-              setMode("popular");
-              setQuery("");
-              void load("popular", format, 1);
-            }}
-            style={[styles.modeBtn, mode === "popular" && styles.modeBtnActive]}
+
+          <View
+            style={[
+              styles.modeToggle,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
           >
-            <Flame size={13} color={mode === "popular" ? "#fb923c" : "#71717a"} />
-            <Text
-              style={[
-                styles.modeText,
-                mode === "popular" && styles.modeTextActive,
-              ]}
+            <TouchableOpacity
+              onPress={() => setMode("popular")}
+              style={[styles.modeBtn, mode === "popular" && styles.modeBtnActive]}
             >
-              Popular
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => {
-              setMode("latest");
-              setQuery("");
-              void load("latest", format, 1);
-            }}
-            style={[styles.modeBtn, mode === "latest" && styles.modeBtnActive]}
-          >
-            <Sparkles size={13} color={mode === "latest" ? "#818cf8" : "#71717a"} />
-            <Text
-              style={[
-                styles.modeText,
-                mode === "latest" && styles.modeTextActive,
-              ]}
+              <Flame
+                size={12}
+                color={mode === "popular" ? "#ffffff" : colors.textMuted}
+              />
+              <Text
+                style={[
+                  styles.modeText,
+                  { color: colors.textMuted },
+                  mode === "popular" && styles.modeTextActive,
+                ]}
+              >
+                Popular
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setMode("latest")}
+              style={[styles.modeBtn, mode === "latest" && styles.modeBtnActive]}
             >
-              Latest
-            </Text>
-          </TouchableOpacity>
-        </View>
+              <Sparkles
+                size={12}
+                color={mode === "latest" ? "#ffffff" : colors.textMuted}
+              />
+              <Text
+                style={[
+                  styles.modeText,
+                  { color: colors.textMuted },
+                  mode === "latest" && styles.modeTextActive,
+                ]}
+              >
+                Latest
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
 
-      {/* Search Bar with Clear Button */}
+      {/* Search Bar + Filter Drawer Trigger */}
       <View style={styles.searchRow}>
-        <View style={[styles.searchWrap, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <Search size={16} color="#71717a" />
+        <View
+          style={[
+            styles.searchWrap,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Search size={16} color={colors.textMuted} />
           <TextInput
             value={query}
             onChangeText={setQuery}
             onSubmitEditing={handleSearchSubmit}
             returnKeyType="search"
-            placeholder="Search any title across all sources..."
-            placeholderTextColor="#71717a"
+            placeholder="Search manga, manhwa, manhua..."
+            placeholderTextColor={colors.textMuted}
             style={[styles.searchInput, { color: colors.text }]}
           />
           {query.length > 0 && (
@@ -182,15 +223,39 @@ export function BrowseScreen({ onOpenManga }: Props) {
                 setQuery("");
                 if (mode === "search") {
                   setMode("popular");
-                  void load("popular", format, 1);
+                  void load("popular", format, status, 1);
                 }
               }}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <X size={16} color="#a1a1aa" />
+              <X size={16} color={colors.textMuted} />
             </TouchableOpacity>
           )}
         </View>
+
+        <TouchableOpacity
+          onPress={() => setFilterOpen(true)}
+          style={[
+            styles.filterBtn,
+            {
+              backgroundColor:
+                activeFilterCount > 0 ? "#4f46e5" : colors.surface,
+              borderColor:
+                activeFilterCount > 0 ? "#6366f1" : colors.border,
+            },
+          ]}
+        >
+          <SlidersHorizontal
+            size={16}
+            color={activeFilterCount > 0 ? "#ffffff" : colors.text}
+          />
+          {activeFilterCount > 0 && (
+            <View style={styles.filterBadge}>
+              <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
+            </View>
+          )}
+        </TouchableOpacity>
+
         {query.trim().length > 0 && (
           <TouchableOpacity
             onPress={handleSearchSubmit}
@@ -201,33 +266,79 @@ export function BrowseScreen({ onOpenManga }: Props) {
         )}
       </View>
 
-      {/* Dedicated Format Filter Strip */}
+      {/* Quick Format & Status Filter Strip */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        style={styles.formatBar}
-        contentContainerStyle={styles.formatList}
+        style={styles.filterStrip}
+        contentContainerStyle={styles.filterStripContent}
       >
-        {FORMATS.map(([key, label]) => (
-          <TouchableOpacity
-            key={key}
-            onPress={() => setFormat(key)}
-            style={[styles.pill, format === key && styles.pillActive]}
-          >
-            <Text
-              style={[styles.pillText, format === key && styles.pillTextActive]}
+        {FORMATS.map(([key, label]) => {
+          const active = format === key;
+          return (
+            <TouchableOpacity
+              key={key}
+              onPress={() => setFormat(key)}
+              style={[
+                styles.pill,
+                {
+                  backgroundColor: active ? "#4f46e5" : colors.surface,
+                  borderColor: active ? "#6366f1" : colors.border,
+                },
+              ]}
             >
-              {label}
-            </Text>
-          </TouchableOpacity>
-        ))}
+              <Text
+                style={[
+                  styles.pillText,
+                  { color: active ? "#ffffff" : colors.text },
+                ]}
+              >
+                {label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+
+        <View
+          style={[styles.stripDivider, { backgroundColor: colors.border }]}
+        />
+
+        {STATUSES.filter(([k]) => k !== "all").map(([key, label]) => {
+          const active = status === key;
+          return (
+            <TouchableOpacity
+              key={key}
+              onPress={() => setStatus(active ? "all" : key)}
+              style={[
+                styles.pill,
+                {
+                  backgroundColor: active ? "#059669" : colors.surface,
+                  borderColor: active ? "#10b981" : colors.border,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.pillText,
+                  { color: active ? "#ffffff" : colors.text },
+                ]}
+              >
+                {label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </ScrollView>
 
       {error ? (
         <View style={styles.center}>
           <AlertCircle size={32} color="#f87171" />
-          <Text style={styles.errorTitle}>Could not load catalog</Text>
-          <Text style={styles.errorSub}>{error}</Text>
+          <Text style={[styles.errorTitle, { color: colors.text }]}>
+            Could not load catalog
+          </Text>
+          <Text style={[styles.errorSub, { color: colors.textMuted }]}>
+            {error}
+          </Text>
           <TouchableOpacity onPress={handleReset} style={styles.retryBtn}>
             <RotateCcw size={15} color="#ffffff" />
             <Text style={styles.retryText}>Retry</Text>
@@ -236,14 +347,18 @@ export function BrowseScreen({ onOpenManga }: Props) {
       ) : loading && items.length === 0 ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color="#6366f1" />
-          <Text style={styles.loadingText}>Loading unified catalog...</Text>
+          <Text style={[styles.loadingText, { color: colors.textMuted }]}>
+            Loading unified catalog...
+          </Text>
         </View>
       ) : items.length === 0 ? (
         <View style={styles.center}>
-          <Search size={32} color="#52525b" />
-          <Text style={styles.emptyTitle}>No titles found</Text>
-          <Text style={styles.errorSub}>
-            Try a different title or reset your format filter.
+          <Search size={32} color={colors.textMuted} />
+          <Text style={[styles.emptyTitle, { color: colors.text }]}>
+            No titles found
+          </Text>
+          <Text style={[styles.errorSub, { color: colors.textMuted }]}>
+            Try adjusting your status or format filters.
           </Text>
           <TouchableOpacity onPress={handleReset} style={styles.retryBtn}>
             <RotateCcw size={15} color="#ffffff" />
@@ -263,6 +378,7 @@ export function BrowseScreen({ onOpenManga }: Props) {
                 void load(
                   mode,
                   format,
+                  status,
                   1,
                   mode === "search" ? query : undefined,
                   true
@@ -278,6 +394,7 @@ export function BrowseScreen({ onOpenManga }: Props) {
               void load(
                 mode,
                 format,
+                status,
                 page + 1,
                 mode === "search" ? query : undefined
               );
@@ -296,12 +413,115 @@ export function BrowseScreen({ onOpenManga }: Props) {
           )}
         />
       )}
+
+      {/* Filter Bottom Sheet Modal */}
+      <Modal
+        visible={filterOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setFilterOpen(false)}
+      >
+        <TouchableOpacity
+          activeOpacity={1}
+          onPress={() => setFilterOpen(false)}
+          style={styles.sheetBackdrop}
+        >
+          <TouchableOpacity
+            activeOpacity={1}
+            style={[
+              styles.sheetBox,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <View style={styles.sheetHandle} />
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>
+                Catalog Filters
+              </Text>
+              <TouchableOpacity onPress={handleReset}>
+                <Text style={styles.resetLink}>Reset All</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={[styles.sheetLabel, { color: colors.textMuted }]}>
+              Format
+            </Text>
+            <View style={styles.sheetWrap}>
+              {FORMATS.map(([key, label]) => {
+                const active = format === key;
+                return (
+                  <TouchableOpacity
+                    key={key}
+                    onPress={() => setFormat(key)}
+                    style={[
+                      styles.sheetChip,
+                      {
+                        backgroundColor: active ? "#4f46e5" : colors.bg,
+                        borderColor: active ? "#6366f1" : colors.border,
+                      },
+                    ]}
+                  >
+                    {active && <Check size={12} color="#ffffff" />}
+                    <Text
+                      style={[
+                        styles.sheetChipText,
+                        { color: active ? "#ffffff" : colors.text },
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={[styles.sheetLabel, { color: colors.textMuted }]}>
+              Publication Status
+            </Text>
+            <View style={styles.sheetWrap}>
+              {STATUSES.map(([key, label]) => {
+                const active = status === key;
+                return (
+                  <TouchableOpacity
+                    key={key}
+                    onPress={() => setStatus(key)}
+                    style={[
+                      styles.sheetChip,
+                      {
+                        backgroundColor: active ? "#059669" : colors.bg,
+                        borderColor: active ? "#10b981" : colors.border,
+                      },
+                    ]}
+                  >
+                    {active && <Check size={12} color="#ffffff" />}
+                    <Text
+                      style={[
+                        styles.sheetChipText,
+                        { color: active ? "#ffffff" : colors.text },
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <TouchableOpacity
+              onPress={() => setFilterOpen(false)}
+              style={styles.applyBtn}
+            >
+              <Text style={styles.applyBtnText}>Apply Filters</Text>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#09090b" },
+  container: { flex: 1 },
   topRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -311,88 +531,166 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  title: { color: "#ffffff", fontSize: 21, fontWeight: "700" },
+  title: { fontSize: 22, fontWeight: "700" },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  iconSquare: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   modeToggle: {
     flexDirection: "row",
-    backgroundColor: "#18181b",
-    borderRadius: 10,
+    borderRadius: 11,
     padding: 3,
     borderWidth: 1,
-    borderColor: "#27272a",
   },
   modeBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
+    gap: 4,
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 7,
+    paddingVertical: 6,
+    borderRadius: 8,
   },
-  modeBtnActive: { backgroundColor: "#27272a" },
-  modeText: { color: "#71717a", fontSize: 12, fontWeight: "600" },
+  modeBtnActive: { backgroundColor: "#4f46e5" },
+  modeText: { fontSize: 12, fontWeight: "600" },
   modeTextActive: { color: "#ffffff" },
   searchRow: {
     flexDirection: "row",
+    alignItems: "center",
     paddingHorizontal: 14,
     gap: 8,
-    alignItems: "center",
+    marginBottom: 10,
   },
   searchWrap: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#18181b",
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#27272a",
     paddingHorizontal: 12,
     height: 42,
     gap: 8,
   },
-  searchInput: { flex: 1, color: "#f4f4f5", fontSize: 14 },
-  searchGoBtn: {
+  searchInput: { flex: 1, fontSize: 14, paddingVertical: 0 },
+  filterBtn: {
+    width: 42,
     height: 42,
-    paddingHorizontal: 16,
     borderRadius: 12,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+  },
+  filterBadge: {
+    position: "absolute",
+    top: -4,
+    right: -4,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    backgroundColor: "#10b981",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+  },
+  filterBadgeText: { color: "#ffffff", fontSize: 10, fontWeight: "800" },
+  searchGoBtn: {
     backgroundColor: "#4f46e5",
+    height: 42,
+    paddingHorizontal: 14,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
   searchGoText: { color: "#ffffff", fontSize: 13, fontWeight: "700" },
-  formatBar: { maxHeight: 46, marginTop: 10, marginBottom: 4 },
-  formatList: { paddingHorizontal: 14, gap: 8, alignItems: "center" },
+  filterStrip: { maxHeight: 44, marginBottom: 8 },
+  filterStripContent: {
+    paddingHorizontal: 14,
+    gap: 8,
+    alignItems: "center",
+  },
   pill: {
     paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: "#18181b",
     borderWidth: 1,
-    borderColor: "#27272a",
   },
-  pillActive: { backgroundColor: "#4f46e5", borderColor: "#6366f1" },
-  pillText: { color: "#a1a1aa", fontSize: 12, fontWeight: "600" },
-  pillTextActive: { color: "#ffffff" },
+  pillText: { fontSize: 12, fontWeight: "600", lineHeight: 16 },
+  stripDivider: { width: 1, height: 18, marginHorizontal: 2 },
   grid: { paddingHorizontal: 10, paddingTop: 4, paddingBottom: 24 },
   center: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    padding: 32,
-    gap: 10,
+    gap: 8,
+    paddingHorizontal: 24,
   },
-  loadingText: { color: "#a1a1aa", fontSize: 13 },
-  emptyTitle: { color: "#ffffff", fontSize: 16, fontWeight: "700" },
-  errorTitle: { color: "#fca5a5", fontSize: 16, fontWeight: "700" },
-  errorSub: { color: "#71717a", fontSize: 13, textAlign: "center" },
+  loadingText: { fontSize: 13 },
+  errorTitle: { fontSize: 15, fontWeight: "700", marginTop: 4 },
+  emptyTitle: { fontSize: 15, fontWeight: "700", marginTop: 4 },
+  errorSub: { fontSize: 12, textAlign: "center" },
   retryBtn: {
-    marginTop: 6,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
     backgroundColor: "#4f46e5",
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 9,
     borderRadius: 10,
+    marginTop: 6,
   },
   retryText: { color: "#ffffff", fontSize: 13, fontWeight: "600" },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.5)",
+    justifyContent: "flex-end",
+  },
+  sheetBox: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    padding: 18,
+    paddingBottom: 28,
+    gap: 12,
+  },
+  sheetHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "#71717a",
+    alignSelf: "center",
+    opacity: 0.5,
+  },
+  sheetHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  sheetTitle: { fontSize: 17, fontWeight: "700" },
+  resetLink: { color: "#818cf8", fontSize: 13, fontWeight: "600" },
+  sheetLabel: { fontSize: 12, fontWeight: "700", marginTop: 2 },
+  sheetWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  sheetChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  sheetChipText: { fontSize: 12, fontWeight: "600" },
+  applyBtn: {
+    marginTop: 6,
+    backgroundColor: "#4f46e5",
+    height: 46,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  applyBtnText: { color: "#ffffff", fontSize: 14, fontWeight: "700" },
 });
