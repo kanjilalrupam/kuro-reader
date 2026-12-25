@@ -1,7 +1,7 @@
 "use client";
 
 import type { Session, User } from "@supabase/supabase-js";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { supabase } from "./supabase";
 import {
   clearCloudHistory,
@@ -221,7 +221,7 @@ export function useLibrary() {
 
   return {
     entries,
-    list: Object.values(entries).sort((a, b) => b.addedAt - a.addedAt),
+    list: useMemo(() => Object.values(entries).sort((a, b) => b.addedAt - a.addedAt), [entries]),
     hydrated,
     addOrUpdateManga,
     removeManga,

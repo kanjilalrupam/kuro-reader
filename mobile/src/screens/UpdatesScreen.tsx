@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -27,15 +27,19 @@ export function UpdatesScreen({ onOpenReader }: Props) {
   const [updates, setUpdates] = useState<UpdateItem[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const listRef = useRef(list);
+  listRef.current = list;
+
   const refresh = useCallback(async () => {
-    if (list.length === 0) {
+    const current = listRef.current;
+    if (current.length === 0) {
       setUpdates([]);
       return;
     }
     setLoading(true);
     try {
       const results = await Promise.all(
-        list.slice(0, 10).map(async (entry) => {
+        current.slice(0, 10).map(async (entry) => {
           try {
             const d = await getMangaDetails(entry.manga.sourceId, entry.manga.id);
             return d.chapters.slice(0, 3).map((chapter) => ({
@@ -60,7 +64,7 @@ export function UpdatesScreen({ onOpenReader }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [list]);
+  }, []);
 
   useEffect(() => {
     if (loaded && list.length > 0) {

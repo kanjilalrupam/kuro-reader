@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { Session, User } from "@supabase/supabase-js";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
 import type {
   HistoryEntry,
@@ -337,7 +337,7 @@ export function useLibrary() {
 
   return {
     entries,
-    list: Object.values(entries).sort((a, b) => b.addedAt - a.addedAt),
+    list: useMemo(() => Object.values(entries).sort((a, b) => b.addedAt - a.addedAt), [entries]),
     loaded,
     addOrUpdateManga,
     removeManga,
