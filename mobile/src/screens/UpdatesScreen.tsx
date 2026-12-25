@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 import { RefreshCw, Sparkles } from "lucide-react-native";
+import { enrichWithAniList } from "../sources/anilist";
 import { getMangaDetails } from "../sources/unified";
 import { useLibrary } from "../storage/store";
 import { useTheme } from "../theme";
@@ -40,12 +41,14 @@ export function UpdatesScreen({ onOpenReader }: Props) {
     }
     setLoading(true);
     try {
+      const enrichedMangas = await enrichWithAniList(current.slice(0, 10).map((e) => e.manga), 10);
       const results = await Promise.all(
-        current.slice(0, 10).map(async (entry) => {
+        current.slice(0, 10).map(async (entry, idx) => {
           try {
-            const d = await getMangaDetails(entry.manga.sourceId, entry.manga.id);
+            const m = enrichedMangas[idx] ?? entry.manga;
+            const d = await getMangaDetails(m.sourceId, m.id);
             return d.chapters.slice(0, 3).map((chapter) => ({
-              manga: entry.manga,
+              manga: m,
               chapter,
             }));
           } catch {

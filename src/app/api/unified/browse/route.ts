@@ -111,7 +111,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const enriched = await enrichWithAniList(merged, 18);
+    const enriched = await enrichWithAniList(merged, 48);
     return NextResponse.json({
       items: enriched,
       hasNextPage,

@@ -29,7 +29,7 @@ const cache = new Map<string, AniListMangaInfo | null>();
 
 const QUERY = `
 query ($search: String) {
-  Media(search: $search, type: MANGA, sort: SEARCH_MATCH) {
+  Media(search: $search, type: MANGA, sort: [SEARCH_MATCH, POPULARITY_DESC]) {
     id
     title {
       english
@@ -217,7 +217,7 @@ export async function fetchAniListInfo(
 
 export async function enrichWithAniList<
   T extends { title: string; coverUrl: string; coverHeaders?: Record<string, string> }
->(items: T[], maxItems = 18): Promise<T[]> {
+>(items: T[], maxItems = 48): Promise<T[]> {
   if (items.length === 0) return items;
 
   const targetSlice = items.slice(0, maxItems);
@@ -237,7 +237,7 @@ export async function enrichWithAniList<
       const fields = uncached
         .map(
           (_, i) => `
-          m${i}: Media(search: $s${i}, type: MANGA, sort: SEARCH_MATCH) {
+          m${i}: Media(search: $s${i}, type: MANGA, sort: [SEARCH_MATCH, POPULARITY_DESC]) {
             id
             title { english romaji native }
             synonyms

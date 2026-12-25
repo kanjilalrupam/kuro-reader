@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { enrichWithAniList } from "@/lib/anilist";
 import { getSourceById, listBuiltinSources } from "@/lib/sources/registry";
 import { parseCustomSourcesHeader } from "@/lib/sources/request-helpers";
 import type { MangaItem } from "@/lib/types";
@@ -45,10 +46,11 @@ export async function GET(req: NextRequest) {
       }
       try {
         const res = await source.browse({ mode: "search", query, page: 1 });
+        const enriched = await enrichWithAniList(res.items.slice(0, 12), 12);
         return {
           sourceId: source.info.id,
           sourceName: source.info.name,
-          items: res.items.slice(0, 12),
+          items: enriched,
         };
       } catch (err) {
         return {

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { enrichWithAniList } from "@/lib/anilist";
 import { getSourceById } from "@/lib/sources/registry";
 import { parseCustomSourceHeader } from "@/lib/sources/request-helpers";
 
@@ -23,7 +24,8 @@ export async function GET(
     const lang = searchParams.get("lang") ?? undefined;
 
     const result = await source.browse({ mode, query, page, lang });
-    return NextResponse.json(result);
+    const enrichedItems = await enrichWithAniList(result.items, 48);
+    return NextResponse.json({ ...result, items: enrichedItems });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Browse failed";
     return NextResponse.json({ error: message }, { status: 500 });

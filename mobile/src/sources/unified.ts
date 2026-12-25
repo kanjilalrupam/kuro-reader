@@ -206,7 +206,7 @@ export async function browseUnified(params: {
     idx++;
   }
 
-  const enrichedItems = await enrichWithAniList(items, 18);
+  const enrichedItems = await enrichWithAniList(items, 48);
   const result = { items: enrichedItems, hasNextPage, page };
   if (items.length > 0) {
     browseCache.set(cacheKey, { at: Date.now(), data: result });

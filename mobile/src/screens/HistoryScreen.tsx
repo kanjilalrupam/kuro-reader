@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   FlatList,
   Image,
@@ -8,6 +8,7 @@ import {
   View,
 } from "react-native";
 import { Clock, Play, Trash2 } from "lucide-react-native";
+import { enrichWithAniList } from "../sources/anilist";
 import { useHistory } from "../storage/store";
 import { useTheme } from "../theme";
 import type { Chapter, MangaItem } from "../types";
@@ -18,6 +19,28 @@ interface Props {
 
 export function HistoryScreen({ onOpenReader }: Props) {
   const { items, clearHistory } = useHistory();
+  const [enriched, setEnriched] = useState(items);
+
+  useEffect(() => {
+    setEnriched(items);
+    if (items.length === 0) return;
+    let active = true;
+    void enrichWithAniList(
+      items.map((h) => ({ title: h.mangaTitle, coverUrl: h.coverUrl, coverHeaders: h.coverHeaders })),
+      48
+    ).then((res) => {
+      if (!active) return;
+      setEnriched(
+        items.map((h, i) => ({
+          ...h,
+          mangaTitle: res[i]?.title || h.mangaTitle,
+          coverUrl: res[i]?.coverUrl || h.coverUrl,
+          coverHeaders: res[i]?.coverUrl ? undefined : h.coverHeaders,
+        }))
+      );
+    });
+    return () => { active = false; };
+  }, [items]);
   const { colors } = useTheme();
 
   return (
@@ -43,7 +66,7 @@ export function HistoryScreen({ onOpenReader }: Props) {
         </View>
       ) : (
         <FlatList
-          data={items}
+          data={enriched}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.list}
           renderItem={({ item }) => (
