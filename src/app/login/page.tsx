@@ -1,35 +1,94 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { CheckCircle2, Cloud, Loader2, LogOut, RefreshCw, User } from "lucide-react";
+import {
+  Check,
+  CheckCircle2,
+  Cloud,
+  Eye,
+  EyeOff,
+  Loader2,
+  LogOut,
+  RefreshCw,
+  User,
+} from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import {
+  checkPasswordStrength,
+  validateEmail,
+  validateUsername,
+} from "@/lib/auth-validation";
 import { useAuth } from "@/lib/storage";
 
 export default function LoginPage() {
-  const { user, loading, syncing, signIn, signUp, signOut, syncNow } =
-    useAuth();
+  const {
+    user,
+    username,
+    loading,
+    syncing,
+    signIn,
+    signUp,
+    signInWithGoogle,
+    updateUsername,
+    signOut,
+    syncNow,
+  } = useAuth();
+
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
+  const [usernameInput, setUsernameInput] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+
+  const [editingName, setEditingName] = useState(false);
+  const [newName, setNewName] = useState("");
+
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const pwCheck = checkPasswordStrength(password);
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!email.trim() || !password) {
-      setError("Enter both email and password.");
-      return;
-    }
-    setSubmitting(true);
     setError(null);
     setMessage(null);
+
+    const emailErr = validateEmail(email);
+    if (emailErr) {
+      setError(emailErr);
+      return;
+    }
+
+    if (mode === "signup") {
+      const nameErr = validateUsername(usernameInput);
+      if (nameErr) {
+        setError(nameErr);
+        return;
+      }
+      if (!pwCheck.valid) {
+        setError(
+          "Password must be at least 8 characters with uppercase, lowercase, and a number."
+        );
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Passwords do not match.");
+        return;
+      }
+    } else if (!password) {
+      setError("Enter your password.");
+      return;
+    }
+
+    setSubmitting(true);
     try {
       if (mode === "signin") {
         await signIn(email, password);
         setMessage("Signed in and synced!");
       } else {
-        await signUp(email, password);
+        await signUp(email, password, usernameInput);
         setMessage(
           "Account created! Check your email if confirmation is required, or sign in."
         );
@@ -38,6 +97,35 @@ export default function LoginPage() {
       setError(err instanceof Error ? err.message : "Authentication failed");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleGoogle() {
+    setError(null);
+    setMessage(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Google Sign-In failed"
+      );
+    }
+  }
+
+  async function handleSaveUsername(e: FormEvent) {
+    e.preventDefault();
+    const err = validateUsername(newName);
+    if (err) {
+      setError(err);
+      return;
+    }
+    setError(null);
+    try {
+      await updateUsername(newName);
+      setEditingName(false);
+      setMessage("Username updated!");
+    } catch (e2) {
+      setError(e2 instanceof Error ? e2.message : "Could not update username");
     }
   }
 
@@ -57,19 +145,58 @@ export default function LoginPage() {
         ) : user ? (
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-5">
             <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-full bg-indigo-600 flex items-center justify-center text-lg font-bold text-white">
-                {(user.email ?? "U")[0].toUpperCase()}
+              <div className="w-12 h-12 rounded-full bg-indigo-600 flex items-center justify-center text-lg font-bold text-white shrink-0">
+                {(username || user.email || "U")[0].toUpperCase()}
               </div>
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-white truncate">
-                  {user.email}
+              <div className="min-w-0 flex-1">
+                <p className="text-base font-bold text-white truncate">
+                  @{username ?? "reader"}
                 </p>
-                <p className="text-xs text-emerald-400 flex items-center gap-1.5 mt-0.5">
+                <p className="text-xs text-zinc-400 truncate">{user.email}</p>
+                <p className="text-xs text-emerald-400 flex items-center gap-1.5 mt-1">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  Cloud sync active across Web &amp; Android
+                  Synced across Web &amp; Android
                 </p>
               </div>
             </div>
+
+            {editingName ? (
+              <form onSubmit={handleSaveUsername} className="flex gap-2">
+                <input
+                  type="text"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="New username (3-20 chars)"
+                  className="flex-1 h-9 px-3 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-white focus:outline-none focus:border-indigo-500/60"
+                />
+                <button
+                  type="submit"
+                  className="px-3 h-9 rounded-lg bg-indigo-600 text-xs font-semibold text-white"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingName(false)}
+                  className="px-3 h-9 rounded-lg bg-zinc-800 text-xs text-zinc-300"
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <button
+                onClick={() => {
+                  setNewName(username ?? "");
+                  setEditingName(true);
+                }}
+                className="text-xs font-medium text-indigo-400 hover:text-indigo-300"
+              >
+                Change username
+              </button>
+            )}
+
+            {error && <p className="text-xs text-red-400">{error}</p>}
+            {message && <p className="text-xs text-emerald-400">{message}</p>}
 
             <div className="flex flex-col gap-2.5">
               <button
@@ -97,9 +224,24 @@ export default function LoginPage() {
             <div className="rounded-xl bg-indigo-500/10 border border-indigo-500/25 p-3.5 flex items-start gap-2.5 text-xs text-indigo-200 leading-relaxed">
               <Cloud className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
               <span>
-                Sign in with your KuroReader account to sync your Library, read
-                chapters, and page progress across Web and Android.
+                Sign in with Google or your KuroReader account to sync your
+                Library and reading progress across Web and Android.
               </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleGoogle()}
+              className="w-full h-11 rounded-xl bg-white hover:bg-zinc-100 text-zinc-900 text-sm font-semibold flex items-center justify-center gap-2.5 transition"
+            >
+              <span className="font-bold text-base">G</span>
+              Continue with Google
+            </button>
+
+            <div className="flex items-center gap-3 text-[11px] uppercase tracking-wider text-zinc-500">
+              <div className="flex-1 h-px bg-zinc-800" />
+              <span>or with email</span>
+              <div className="flex-1 h-px bg-zinc-800" />
             </div>
 
             <div className="grid grid-cols-2 bg-zinc-950 p-1 rounded-xl border border-zinc-800">
@@ -134,6 +276,17 @@ export default function LoginPage() {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-3">
+              {mode === "signup" && (
+                <input
+                  type="text"
+                  value={usernameInput}
+                  onChange={(e) => setUsernameInput(e.target.value)}
+                  placeholder="Username (3-20 chars, letters/numbers/_)"
+                  required
+                  className="w-full h-11 px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-indigo-500/60"
+                />
+              )}
+
               <input
                 type="email"
                 value={email}
@@ -142,15 +295,64 @@ export default function LoginPage() {
                 required
                 className="w-full h-11 px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-indigo-500/60"
               />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Password (min 6 chars)"
-                required
-                minLength={6}
-                className="w-full h-11 px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-indigo-500/60"
-              />
+
+              <div className="relative">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={
+                    mode === "signup"
+                      ? "Password (8+ chars, upper, lower, number)"
+                      : "Password"
+                  }
+                  required
+                  className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-indigo-500/60"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200"
+                >
+                  {showPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+
+              {mode === "signup" && (
+                <>
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Confirm password"
+                    required
+                    className="w-full h-11 px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-indigo-500/60"
+                  />
+
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-0.5">
+                    {[
+                      [pwCheck.minLength, "8+ characters"],
+                      [pwCheck.hasUpper, "Uppercase (A-Z)"],
+                      [pwCheck.hasLower, "Lowercase (a-z)"],
+                      [pwCheck.hasNumber, "Number (0-9)"],
+                    ].map(([ok, label]) => (
+                      <div
+                        key={String(label)}
+                        className={`flex items-center gap-1 ${
+                          ok ? "text-emerald-400" : "text-zinc-500"
+                        }`}
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>{label}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
 
               {error && <p className="text-xs text-red-400">{error}</p>}
               {message && <p className="text-xs text-emerald-400">{message}</p>}

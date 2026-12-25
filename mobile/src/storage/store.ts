@@ -41,8 +41,52 @@ export function mangaKey(sourceId: string, mangaId: string): string {
 export function useAuth() {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
+  const [username, setUsername] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+
+  const ensureProfile = useCallback(async (u: User) => {
+    const { data } = await supabase
+      .from("kuro_profiles")
+      .select("username")
+      .eq("user_id", u.id)
+      .maybeSingle();
+
+    if (data?.username) {
+      setUsername(data.username as string);
+      return;
+    }
+
+    const metaName =
+      (u.user_metadata?.username as string | undefined) ||
+      (u.user_metadata?.full_name as string | undefined) ||
+      u.email?.split("@")[0] ||
+      "reader";
+    const sanitized =
+      metaName.replace(/[^a-zA-Z0-9_]/g, "_").slice(0, 16) || "reader";
+    const candidate =
+      sanitized.length >= 3 ? sanitized : `user_${u.id.slice(0, 6)}`;
+
+    const { error } = await supabase.from("kuro_profiles").upsert(
+      {
+        user_id: u.id,
+        username: candidate,
+        avatar_url: (u.user_metadata?.avatar_url as string | undefined) ?? null,
+        updated_at: Date.now(),
+      },
+      { onConflict: "user_id" }
+    );
+    if (!error) {
+      setUsername(candidate);
+    } else {
+      const fallback = `${candidate.slice(0, 12)}_${u.id.slice(0, 4)}`;
+      await supabase.from("kuro_profiles").upsert(
+        { user_id: u.id, username: fallback, updated_at: Date.now() },
+        { onConflict: "user_id" }
+      );
+      setUsername(fallback);
+    }
+  }, []);
 
   const syncNow = useCallback(async (userId: string) => {
     setSyncing(true);
@@ -64,6 +108,7 @@ export function useAuth() {
         setUser(data.session?.user ?? null);
         setLoading(false);
         if (data.session?.user) {
+          void ensureProfile(data.session.user);
           void syncNow(data.session.user.id);
         }
       })
@@ -77,7 +122,10 @@ export function useAuth() {
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
       if (nextSession?.user) {
+        void ensureProfile(nextSession.user);
         void syncNow(nextSession.user.id);
+      } else {
+        setUsername(null);
       }
     });
 
@@ -85,7 +133,7 @@ export function useAuth() {
       active = false;
       subscription.unsubscribe();
     };
-  }, [syncNow]);
+  }, [syncNow, ensureProfile]);
 
   const signIn = useCallback(async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({
@@ -95,30 +143,88 @@ export function useAuth() {
     if (error) throw error;
   }, []);
 
-  const signUp = useCallback(async (email: string, password: string) => {
-    const { error } = await supabase.auth.signUp({
-      email: email.trim(),
-      password,
+  const signUp = useCallback(
+    async (email: string, password: string, desiredUsername: string) => {
+      const cleanName = desiredUsername.trim();
+      const { data: taken } = await supabase
+        .from("kuro_profiles")
+        .select("user_id")
+        .ilike("username", cleanName)
+        .maybeSingle();
+      if (taken) {
+        throw new Error("That username is already taken.");
+      }
+
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: { data: { username: cleanName } },
+      });
+      if (error) throw error;
+      if (data.user && data.session) {
+        await supabase.from("kuro_profiles").upsert(
+          { user_id: data.user.id, username: cleanName, updated_at: Date.now() },
+          { onConflict: "user_id" }
+        );
+        setUsername(cleanName);
+      }
+    },
+    []
+  );
+
+  const getGoogleOAuthUrl = useCallback(async () => {
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: "kuroreader://auth-callback",
+        skipBrowserRedirect: true,
+      },
     });
     if (error) throw error;
+    if (!data?.url) throw new Error("Could not start Google Sign-In.");
+    return data.url;
   }, []);
+
+  const updateUsername = useCallback(
+    async (nextName: string) => {
+      if (!user) return;
+      const clean = nextName.trim();
+      const { error } = await supabase
+        .from("kuro_profiles")
+        .upsert(
+          { user_id: user.id, username: clean, updated_at: Date.now() },
+          { onConflict: "user_id" }
+        );
+      if (error) {
+        if (error.code === "23505") {
+          throw new Error("That username is already taken.");
+        }
+        throw error;
+      }
+      setUsername(clean);
+    },
+    [user]
+  );
 
   const signOut = useCallback(async () => {
     await supabase.auth.signOut();
+    setUsername(null);
   }, []);
 
   return {
     session,
     user,
+    username,
     loading,
     syncing,
     signIn,
     signUp,
+    getGoogleOAuthUrl,
+    updateUsername,
     signOut,
     syncNow: () => (user ? syncNow(user.id) : Promise.resolve()),
   };
 }
-
 export function useLibrary() {
   const [entries, setEntries] = useState<Record<string, LibraryEntry>>({});
   const [loaded, setLoaded] = useState(false);

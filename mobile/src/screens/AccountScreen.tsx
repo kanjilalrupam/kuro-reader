@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import {
   ActivityIndicator,
+  Linking,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -8,38 +10,90 @@ import {
   View,
 } from "react-native";
 import {
+  Check,
   CheckCircle2,
   Cloud,
+  Eye,
+  EyeOff,
   LogOut,
   RefreshCw,
   User,
 } from "lucide-react-native";
+import {
+  checkPasswordStrength,
+  validateEmail,
+  validateUsername,
+} from "../lib/auth-validation";
 import { useAuth } from "../storage/store";
 
 export function AccountScreen() {
-  const { user, loading, syncing, signIn, signUp, signOut, syncNow } =
-    useAuth();
+  const {
+    user,
+    username,
+    loading,
+    syncing,
+    signIn,
+    signUp,
+    getGoogleOAuthUrl,
+    updateUsername,
+    signOut,
+    syncNow,
+  } = useAuth();
+
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
+  const [usernameInput, setUsernameInput] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+
+  const [editingName, setEditingName] = useState(false);
+  const [newName, setNewName] = useState("");
+
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const pwCheck = checkPasswordStrength(password);
+
   async function handleSubmit() {
-    if (!email.trim() || !password) {
-      setError("Enter both email and password.");
-      return;
-    }
-    setSubmitting(true);
     setError(null);
     setMessage(null);
+
+    const emailErr = validateEmail(email);
+    if (emailErr) {
+      setError(emailErr);
+      return;
+    }
+
+    if (mode === "signup") {
+      const nameErr = validateUsername(usernameInput);
+      if (nameErr) {
+        setError(nameErr);
+        return;
+      }
+      if (!pwCheck.valid) {
+        setError(
+          "Password must be at least 8 characters with uppercase, lowercase, and a number."
+        );
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Passwords do not match.");
+        return;
+      }
+    } else if (!password) {
+      setError("Enter your password.");
+      return;
+    }
+
+    setSubmitting(true);
     try {
       if (mode === "signin") {
         await signIn(email, password);
         setMessage("Signed in & synced!");
       } else {
-        await signUp(email, password);
+        await signUp(email, password, usernameInput);
         setMessage(
           "Account created! Check your email if confirmation is required, or sign in."
         );
@@ -51,8 +105,38 @@ export function AccountScreen() {
     }
   }
 
+  async function handleGoogle() {
+    setError(null);
+    setMessage(null);
+    try {
+      const url = await getGoogleOAuthUrl();
+      await Linking.openURL(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Google Sign-In failed");
+    }
+  }
+
+  async function handleSaveUsername() {
+    const err = validateUsername(newName);
+    if (err) {
+      setError(err);
+      return;
+    }
+    setError(null);
+    try {
+      await updateUsername(newName);
+      setEditingName(false);
+      setMessage("Username updated!");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update username");
+    }
+  }
+
   return (
-    <View style={styles.container}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.scrollContent}
+    >
       <View style={styles.header}>
         <User size={22} color="#818cf8" />
         <Text style={styles.title}>Account &amp; Sync</Text>
@@ -67,10 +151,11 @@ export function AccountScreen() {
           <View style={styles.profileRow}>
             <View style={styles.avatar}>
               <Text style={styles.avatarText}>
-                {(user.email ?? "U")[0].toUpperCase()}
+                {(username || user.email || "U")[0].toUpperCase()}
               </Text>
             </View>
             <View style={styles.profileMeta}>
+              <Text style={styles.usernameTitle}>@{username ?? "reader"}</Text>
               <Text style={styles.email}>{user.email}</Text>
               <View style={styles.syncBadge}>
                 <CheckCircle2 size={13} color="#34d399" />
@@ -80,6 +165,42 @@ export function AccountScreen() {
               </View>
             </View>
           </View>
+
+          {editingName ? (
+            <View style={styles.editRow}>
+              <TextInput
+                value={newName}
+                onChangeText={setNewName}
+                placeholder="New username (3-20 chars)"
+                placeholderTextColor="#71717a"
+                style={[styles.input, { flex: 1, height: 38 }]}
+              />
+              <TouchableOpacity
+                onPress={() => void handleSaveUsername()}
+                style={styles.saveSmallBtn}
+              >
+                <Text style={styles.saveSmallText}>Save</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setEditingName(false)}
+                style={styles.cancelSmallBtn}
+              >
+                <Text style={styles.cancelSmallText}>Cancel</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <TouchableOpacity
+              onPress={() => {
+                setNewName(username ?? "");
+                setEditingName(true);
+              }}
+            >
+              <Text style={styles.editLink}>Change username</Text>
+            </TouchableOpacity>
+          )}
+
+          {error && <Text style={styles.error}>{error}</Text>}
+          {message && <Text style={styles.success}>{message}</Text>}
 
           <TouchableOpacity
             disabled={syncing}
@@ -105,9 +226,23 @@ export function AccountScreen() {
           <View style={styles.cloudBanner}>
             <Cloud size={20} color="#818cf8" />
             <Text style={styles.bannerText}>
-              Sign in to sync your Library, read chapters, and page progress
-              between Android and Web.
+              Sign in with Google or your KuroReader account to sync your
+              Library and progress across Web and Android.
             </Text>
+          </View>
+
+          <TouchableOpacity
+            onPress={() => void handleGoogle()}
+            style={styles.googleBtn}
+          >
+            <Text style={styles.googleG}>G</Text>
+            <Text style={styles.googleText}>Continue with Google</Text>
+          </TouchableOpacity>
+
+          <View style={styles.dividerRow}>
+            <View style={styles.dividerLine} />
+            <Text style={styles.dividerText}>OR WITH EMAIL</Text>
+            <View style={styles.dividerLine} />
           </View>
 
           <View style={styles.toggleRow}>
@@ -145,6 +280,17 @@ export function AccountScreen() {
             </TouchableOpacity>
           </View>
 
+          {mode === "signup" && (
+            <TextInput
+              value={usernameInput}
+              onChangeText={setUsernameInput}
+              autoCapitalize="none"
+              placeholder="Username (3-20 chars, letters/numbers/_)"
+              placeholderTextColor="#71717a"
+              style={styles.input}
+            />
+          )}
+
           <TextInput
             value={email}
             onChangeText={setEmail}
@@ -154,14 +300,64 @@ export function AccountScreen() {
             placeholderTextColor="#71717a"
             style={styles.input}
           />
-          <TextInput
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-            placeholder="Password (min 6 chars)"
-            placeholderTextColor="#71717a"
-            style={styles.input}
-          />
+
+          <View style={styles.pwWrap}>
+            <TextInput
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry={!showPassword}
+              placeholder={
+                mode === "signup"
+                  ? "Password (8+ chars, upper, lower, number)"
+                  : "Password"
+              }
+              placeholderTextColor="#71717a"
+              style={styles.pwInput}
+            />
+            <TouchableOpacity
+              onPress={() => setShowPassword((v) => !v)}
+              style={styles.eyeBtn}
+            >
+              {showPassword ? (
+                <EyeOff size={18} color="#a1a1aa" />
+              ) : (
+                <Eye size={18} color="#a1a1aa" />
+              )}
+            </TouchableOpacity>
+          </View>
+
+          {mode === "signup" && (
+            <>
+              <TextInput
+                value={confirmPassword}
+                onChangeText={setConfirmPassword}
+                secureTextEntry={!showPassword}
+                placeholder="Confirm password"
+                placeholderTextColor="#71717a"
+                style={styles.input}
+              />
+
+              <View style={styles.rulesGrid}>
+                {(
+                  [
+                    [pwCheck.minLength, "8+ characters"],
+                    [pwCheck.hasUpper, "Uppercase (A-Z)"],
+                    [pwCheck.hasLower, "Lowercase (a-z)"],
+                    [pwCheck.hasNumber, "Number (0-9)"],
+                  ] as Array<[boolean, string]>
+                ).map(([ok, label]) => (
+                  <View key={label} style={styles.ruleItem}>
+                    <Check size={12} color={ok ? "#34d399" : "#71717a"} />
+                    <Text
+                      style={[styles.ruleText, ok && styles.ruleTextOk]}
+                    >
+                      {label}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </>
+          )}
 
           {error && <Text style={styles.error}>{error}</Text>}
           {message && <Text style={styles.success}>{message}</Text>}
@@ -181,15 +377,16 @@ export function AccountScreen() {
           </TouchableOpacity>
         </View>
       )}
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#09090b", padding: 14, gap: 16 },
+  container: { flex: 1, backgroundColor: "#09090b" },
+  scrollContent: { padding: 14, gap: 16, paddingBottom: 32 },
   header: { flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 4 },
   title: { color: "#ffffff", fontSize: 22, fontWeight: "700" },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  center: { paddingVertical: 60, alignItems: "center" },
   card: {
     backgroundColor: "#18181b",
     borderRadius: 16,
@@ -207,6 +404,24 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   bannerText: { flex: 1, color: "#c7d2fe", fontSize: 12, lineHeight: 17 },
+  googleBtn: {
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: "#ffffff",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  googleG: { color: "#09090b", fontSize: 17, fontWeight: "800" },
+  googleText: { color: "#09090b", fontSize: 14, fontWeight: "700" },
+  dividerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  dividerLine: { flex: 1, height: 1, backgroundColor: "#27272a" },
+  dividerText: { color: "#71717a", fontSize: 10, fontWeight: "700" },
   toggleRow: {
     flexDirection: "row",
     backgroundColor: "#09090b",
@@ -227,6 +442,36 @@ const styles = StyleSheet.create({
     color: "#ffffff",
     fontSize: 14,
   },
+  pwWrap: {
+    height: 44,
+    backgroundColor: "#09090b",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#27272a",
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  pwInput: {
+    flex: 1,
+    height: 44,
+    paddingHorizontal: 12,
+    color: "#ffffff",
+    fontSize: 14,
+  },
+  eyeBtn: { paddingHorizontal: 12 },
+  rulesGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  ruleItem: {
+    width: "47%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  ruleText: { color: "#71717a", fontSize: 11 },
+  ruleTextOk: { color: "#34d399" },
   error: { color: "#fca5a5", fontSize: 12 },
   success: { color: "#6ee7b7", fontSize: 12 },
   primaryBtn: {
@@ -241,18 +486,37 @@ const styles = StyleSheet.create({
   primaryBtnText: { color: "#ffffff", fontSize: 14, fontWeight: "700" },
   profileRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   avatar: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: "#4f46e5",
     alignItems: "center",
     justifyContent: "center",
   },
   avatarText: { color: "#ffffff", fontSize: 18, fontWeight: "700" },
-  profileMeta: { flex: 1, gap: 3 },
-  email: { color: "#ffffff", fontSize: 15, fontWeight: "600" },
-  syncBadge: { flexDirection: "row", alignItems: "center", gap: 5 },
-  syncText: { color: "#34d399", fontSize: 12 },
+  profileMeta: { flex: 1, gap: 2 },
+  usernameTitle: { color: "#ffffff", fontSize: 16, fontWeight: "700" },
+  email: { color: "#a1a1aa", fontSize: 12 },
+  syncBadge: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 },
+  syncText: { color: "#34d399", fontSize: 11 },
+  editLink: { color: "#818cf8", fontSize: 12, fontWeight: "600" },
+  editRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  saveSmallBtn: {
+    backgroundColor: "#4f46e5",
+    paddingHorizontal: 12,
+    height: 38,
+    borderRadius: 8,
+    justifyContent: "center",
+  },
+  saveSmallText: { color: "#ffffff", fontSize: 12, fontWeight: "600" },
+  cancelSmallBtn: {
+    backgroundColor: "#27272a",
+    paddingHorizontal: 10,
+    height: 38,
+    borderRadius: 8,
+    justifyContent: "center",
+  },
+  cancelSmallText: { color: "#d4d4d8", fontSize: 12 },
   signOutBtn: {
     flexDirection: "row",
     alignItems: "center",

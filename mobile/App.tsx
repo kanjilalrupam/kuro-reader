@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { BackHandler, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { BackHandler, Linking, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { supabase } from "./src/lib/supabase";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { BookMarked, Clock, Compass, Sparkles, User } from "lucide-react-native";

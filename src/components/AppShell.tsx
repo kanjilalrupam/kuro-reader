@@ -25,7 +25,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [quickQuery, setQuickQuery] = useState("");
-  const { user } = useAuth();
+  const { user, username } = useAuth();
 
   function handleQuickSearch(e: FormEvent) {
     e.preventDefault();
@@ -120,7 +120,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <User className="w-3.5 h-3.5 text-indigo-400" />
               <span className="max-w-[110px] truncate">
-                {user ? user.email?.split("@")[0] : "Sign In"}
+                {user ? `@${username || user.email?.split("@")[0]}` : "Sign In"}
               </span>
             </Link>
           </div>
