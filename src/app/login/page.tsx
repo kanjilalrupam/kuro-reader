@@ -50,7 +50,8 @@ export default function LoginPage() {
   const [newName, setNewName] = useState("");
 
   const { enabledIds, customSources } = useSourceConfig();
-  const { aniListSession, saveAniListSession, disconnectAniList } = useAniListAuth();
+  const { aniListSession, importing: aniImporting, saveAniListSession, importAniListNow, disconnectAniList } = useAniListAuth();
+  const [aniMsg, setAniMsg] = useState<string | null>(null);
 
 
   const [builtinSources, setBuiltinSources] = useState<SourceInfo[]>([]);
@@ -488,6 +489,20 @@ export default function LoginPage() {
               <p className="text-xs text-zinc-300">
                 Signed in as <span className="font-bold text-white">{aniListSession.name}</span> — chapters read are automatically synced to your AniList.
               </p>
+              {aniMsg && <p className="text-xs text-emerald-400">{aniMsg}</p>}
+              <button
+                type="button"
+                disabled={aniImporting}
+                onClick={async () => {
+                  setAniMsg(null);
+                  const count = await importAniListNow();
+                  setAniMsg(`Imported ${count} titles into Collection & History!`);
+                }}
+                className="w-full h-10 rounded-xl bg-sky-600 hover:bg-sky-500 text-sm font-semibold text-white flex items-center justify-center gap-2 disabled:opacity-60 transition"
+              >
+                <RefreshCw className={`w-4 h-4 ${aniImporting ? "animate-spin" : ""}`} />
+                {aniImporting ? "Importing..." : "Import Collection & History"}
+              </button>
               <button
                 type="button"
                 onClick={disconnectAniList}

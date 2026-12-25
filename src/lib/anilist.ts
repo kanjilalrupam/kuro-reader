@@ -535,3 +535,106 @@ export async function fetchAniListUserMangaList(
     return [];
   }
 }
+export async function fetchAniListById(mediaId: number): Promise<AniListMangaInfo | null> {
+  if (!mediaId || Number.isNaN(mediaId)) return null;
+  try {
+    const res = await fetch(ANILIST_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        query: `query ($id: Int) {
+          Media(id: $id, type: MANGA) {
+            id
+            title { english romaji native }
+            synonyms
+            coverImage { extraLarge large }
+            bannerImage
+            averageScore
+            popularity
+            siteUrl
+            relations {
+              edges {
+                relationType
+                node {
+                  id type title { english romaji }
+                  coverImage { extraLarge large }
+                  bannerImage status episodes averageScore siteUrl
+                }
+              }
+            }
+          }
+        }`,
+        variables: { id: mediaId },
+      }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      data?: {
+        Media?: {
+          id: number;
+          title?: { english?: string; romaji?: string; native?: string };
+          synonyms?: string[];
+          coverImage?: { extraLarge?: string; large?: string };
+          bannerImage?: string;
+          averageScore?: number | null;
+          popularity?: number | null;
+          siteUrl?: string;
+          relations?: {
+            edges?: Array<{
+              relationType?: string;
+              node?: {
+                id: number;
+                type?: string;
+                title?: { english?: string; romaji?: string };
+                coverImage?: { extraLarge?: string; large?: string };
+                bannerImage?: string;
+                status?: string;
+                episodes?: number | null;
+                averageScore?: number | null;
+                siteUrl?: string;
+              };
+            }>;
+          };
+        };
+      };
+    };
+    const m = json.data?.Media;
+    if (!m) return null;
+    const edges = m.relations?.edges ?? [];
+    const animeEdge =
+      edges.find((e) => e.relationType === "ADAPTATION" && e.node?.type === "ANIME") ??
+      edges.find((e) => e.node?.type === "ANIME");
+    const animeNode = animeEdge?.node;
+    const primaryTitle = m.title?.english || m.title?.romaji || "Untitled";
+    return {
+      id: m.id,
+      title: primaryTitle,
+      romajiTitle: m.title?.romaji,
+      nativeTitle: m.title?.native,
+      altTitles: buildAltTitles(primaryTitle, m.title?.romaji, m.title?.native, m.synonyms),
+      coverUrl: m.coverImage?.extraLarge || m.coverImage?.large || "",
+      bannerUrl: m.bannerImage ?? undefined,
+      averageScore: m.averageScore,
+      popularity: m.popularity,
+      siteUrl: m.siteUrl || `https://anilist.co/manga/${m.id}`,
+      animeAdaptation: animeNode
+        ? {
+            id: animeNode.id,
+            title: animeNode.title?.english || animeNode.title?.romaji || "Anime Adaptation",
+            romajiTitle: animeNode.title?.romaji,
+            coverUrl: animeNode.coverImage?.extraLarge || animeNode.coverImage?.large || "",
+            bannerUrl: animeNode.bannerImage ?? undefined,
+            status: animeNode.status,
+            episodes: animeNode.episodes,
+            averageScore: animeNode.averageScore,
+            siteUrl: animeNode.siteUrl || `https://anilist.co/anime/${animeNode.id}`,
+          }
+        : null,
+    };
+  } catch {
+    return null;
+  }
+}

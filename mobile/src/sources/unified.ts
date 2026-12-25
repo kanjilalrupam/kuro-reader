@@ -5,7 +5,7 @@ import type {
   MangaItem,
   PageItem,
 } from "../types";
-import { enrichWithAniList, fetchAniListInfo } from "./anilist";
+import { enrichWithAniList, fetchAniListById, fetchAniListInfo } from "./anilist";
 import { browseAsura, getAsuraDetails, getAsuraPages } from "./asurascans";
 import {
   browseMangaDex,
@@ -224,7 +224,18 @@ export async function getMangaDetails(
     return cached.data;
   }
   let data: MangaDetails;
-  if (sourceId === "webtoons") data = await getWebtoonsDetails(mangaId);
+  if (sourceId === "anilist") {
+    const ani = await fetchAniListById(Number(mangaId));
+    data = {
+      id: mangaId,
+      sourceId: "anilist",
+      title: ani?.title || "AniList Series",
+      coverUrl: ani?.coverUrl || "",
+      description: "Imported from AniList.",
+      webUrl: ani?.siteUrl,
+      chapters: [],
+    };
+  } else if (sourceId === "webtoons") data = await getWebtoonsDetails(mangaId);
   else if (sourceId === "asurascans") data = await getAsuraDetails(mangaId);
   else if (sourceId === "thunderscans") data = await getThunderDetails(mangaId);
   else data = await getMangaDexDetails(mangaId, sourceId);
@@ -248,6 +259,7 @@ export async function getMangaDetails(
           sourceId !== "asurascans" ? browseAsura({ mode: "search", query: q, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
           sourceId !== "thunderscans" ? browseThunderScans({ mode: "search", query: q, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
           sourceId !== "webtoons" ? browseWebtoons({ mode: "search", query: q, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
+          sourceId === "anilist" ? browseMangaDex({ sourceId: "mangadex", mode: "search", query: q, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
         ]);
 
         for (const cRes of candidates) {
@@ -262,6 +274,7 @@ export async function getMangaDetails(
             if (match.sourceId === "asurascans") altDetails = await getAsuraDetails(match.id);
             else if (match.sourceId === "thunderscans") altDetails = await getThunderDetails(match.id);
             else if (match.sourceId === "webtoons") altDetails = await getWebtoonsDetails(match.id);
+            else if (match.sourceId === "mangadex") altDetails = await getMangaDexDetails(match.id, "mangadex");
             if (altDetails && altDetails.chapters.length > 0) {
               data = { ...data, chapters: altDetails.chapters };
               break;

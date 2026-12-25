@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { Session, User } from "@supabase/supabase-js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Linking } from "react-native";
+import { fetchAniListUserMangaList } from "../sources/anilist";
 import { supabase } from "../lib/supabase";
 import type {
   HistoryEntry,
@@ -443,8 +444,103 @@ export interface AniListSession {
 
 const ANILIST_KEY = "kuro.mobile.anilist.v1";
 
+function mapAniStatusToCategory(status: string): LibraryCategory {
+  if (status === "COMPLETED") return "Completed";
+  if (status === "PLANNING") return "Plan to Read";
+  if (status === "PAUSED") return "On Hold";
+  if (status === "DROPPED") return "Dropped";
+  return "Reading";
+}
+
+function normAniTitle(t: string): string {
+  return t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+export async function importAniListCollectionAndHistory(token: string): Promise<number> {
+  const entriesList = await fetchAniListUserMangaList(token, true);
+  if (entriesList.length === 0) return 0;
+
+  // 1. Import into Library (Collection)
+  const rawLib = await AsyncStorage.getItem(KEYS.library);
+  const libMap: Record<string, LibraryEntry> = rawLib ? (JSON.parse(rawLib) as Record<string, LibraryEntry>) : {};
+  const existingByTitle = new Map<string, string>();
+  for (const [k, v] of Object.entries(libMap)) {
+    existingByTitle.set(normAniTitle(v.manga.title), k);
+  }
+
+  // 2. Import into History
+  const rawHist = await AsyncStorage.getItem(KEYS.history);
+  const histList: HistoryEntry[] = rawHist ? (JSON.parse(rawHist) as HistoryEntry[]) : [];
+  const histByTitle = new Map<string, number>();
+  histList.forEach((h, idx) => histByTitle.set(normAniTitle(h.mangaTitle), idx));
+
+  const { data: authData } = await supabase.auth.getUser();
+  const uid = authData.user?.id ?? null;
+
+  for (const a of entriesList) {
+    const nt = normAniTitle(a.title);
+    const cat = mapAniStatusToCategory(a.status);
+    const chLabel = a.progress > 0 ? `Ch. ${a.progress}` : undefined;
+    const ts = a.updatedAt || Date.now();
+
+    const existingKey = existingByTitle.get(nt) ?? `anilist:${a.mediaId}`;
+    const prevLib = libMap[existingKey];
+    const nextLib: LibraryEntry = prevLib
+      ? {
+          ...prevLib,
+          category: cat,
+          lastReadChapterTitle: chLabel ?? prevLib.lastReadChapterTitle,
+          lastReadAt: Math.max(prevLib.lastReadAt ?? 0, ts),
+        }
+      : {
+          manga: {
+            id: String(a.mediaId),
+            sourceId: "anilist",
+            title: a.title,
+            coverUrl: a.coverUrl,
+            webUrl: a.siteUrl,
+          },
+          category: cat,
+          addedAt: ts,
+          readChapterIds: [],
+          lastReadChapterTitle: chLabel,
+          lastReadAt: ts,
+        };
+    libMap[existingKey] = nextLib;
+    if (uid) void pushLibraryEntry(uid, nextLib);
+
+    if (a.progress > 0) {
+      const hIdx = histByTitle.get(nt);
+      if (hIdx === undefined) {
+        const hEntry: HistoryEntry = {
+          id: `anilist:${a.mediaId}`,
+          sourceId: "anilist",
+          mangaId: String(a.mediaId),
+          mangaTitle: a.title,
+          coverUrl: a.coverUrl,
+          chapterId: `ch-${a.progress}`,
+          chapterTitle: `Ch. ${a.progress}`,
+          page: a.progress,
+          totalPages: a.totalChapters && a.totalChapters >= a.progress ? a.totalChapters : a.progress,
+          updatedAt: ts,
+        };
+        histList.push(hEntry);
+        histByTitle.set(nt, histList.length - 1);
+        if (uid) void pushHistoryEntry(uid, hEntry);
+      }
+    }
+  }
+
+  histList.sort((a, b) => b.updatedAt - a.updatedAt);
+  await AsyncStorage.setItem(KEYS.library, JSON.stringify(libMap));
+  await AsyncStorage.setItem(KEYS.history, JSON.stringify(histList.slice(0, 120)));
+  notify();
+  return entriesList.length;
+}
+
 export function useAniListAuth() {
   const [aniListSession, setAniListSession] = useState<AniListSession | null>(null);
+  const [importing, setImporting] = useState(false);
 
   const reload = useCallback(async () => {
     try {
@@ -475,6 +571,7 @@ export function useAniListAuth() {
       await AsyncStorage.setItem(ANILIST_KEY, JSON.stringify(next));
       setAniListSession(next);
       notify();
+      void importAniListCollectionAndHistory(next.token);
     };
 
     void Linking.getInitialURL().then(handleUrl);
@@ -491,5 +588,15 @@ export function useAniListAuth() {
     notify();
   }, []);
 
-  return { aniListSession, disconnectAniList };
+  const importAniListNow = useCallback(async () => {
+    if (!aniListSession?.token) return 0;
+    setImporting(true);
+    try {
+      return await importAniListCollectionAndHistory(aniListSession.token);
+    } finally {
+      setImporting(false);
+    }
+  }, [aniListSession?.token]);
+
+  return { aniListSession, importing, importAniListNow, disconnectAniList };
 }

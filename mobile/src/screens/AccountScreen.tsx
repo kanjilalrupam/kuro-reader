@@ -35,7 +35,8 @@ import { useAniListAuth, useAuth } from "../storage/store";
 import { useTheme } from "../theme";
 export function AccountScreen() {
   const { mode: themeMode, colors, toggleTheme } = useTheme();
-  const { aniListSession, disconnectAniList } = useAniListAuth();
+  const { aniListSession, importing: aniImporting, importAniListNow, disconnectAniList } = useAniListAuth();
+  const [aniMsg, setAniMsg] = useState<string | null>(null);
   const {
     user,
     username,
@@ -457,6 +458,21 @@ export function AccountScreen() {
             <Text style={[styles.sourcesSub, { color: colors.text }]}>
               Signed in as <Text style={{ fontWeight: "700" }}>{aniListSession.name}</Text> — chapters read are automatically synced to your AniList.
             </Text>
+            {aniMsg && <Text style={[styles.success, { color: themeMode === "dark" ? "#6ee7b7" : "#059669" }]}>{aniMsg}</Text>}
+            <TouchableOpacity
+              disabled={aniImporting}
+              onPress={async () => {
+                setAniMsg(null);
+                const count = await importAniListNow();
+                setAniMsg(`Imported ${count} titles into Collection & History!`);
+              }}
+              style={[styles.primaryBtn, { backgroundColor: "#0284c7" }]}
+            >
+              <RefreshCw size={15} color="#ffffff" />
+              <Text style={styles.primaryBtnText}>
+                {aniImporting ? "Importing..." : "Import Collection & History"}
+              </Text>
+            </TouchableOpacity>
             <TouchableOpacity
               onPress={() => void disconnectAniList()}
               style={styles.signOutBtn}
