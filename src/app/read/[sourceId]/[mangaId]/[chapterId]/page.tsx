@@ -173,17 +173,33 @@ function ReaderContent() {
   useEffect(() => {
     if (!details || pages.length === 0) return;
     const chTitle = currentVariant?.title ?? "Chapter";
-    recordProgress({
-      sourceId: primarySource,
-      mangaId: primaryManga,
-      mangaTitle: details.title,
-      coverUrl: details.coverUrl,
-      chapterId,
-      chapterTitle: chTitle,
-      page: currentPage + 1,
-      totalPages: pages.length,
-    });
     markChapterRead(primarySource, primaryManga, chapterId, true, chTitle);
+  }, [
+    details,
+    pages.length,
+    primarySource,
+    primaryManga,
+    chapterId,
+    currentVariant?.title,
+    markChapterRead,
+  ]);
+
+  useEffect(() => {
+    if (!details || pages.length === 0) return;
+    const chTitle = currentVariant?.title ?? "Chapter";
+    const timer = setTimeout(() => {
+      recordProgress({
+        sourceId: primarySource,
+        mangaId: primaryManga,
+        mangaTitle: details.title,
+        coverUrl: details.coverUrl,
+        chapterId,
+        chapterTitle: chTitle,
+        page: currentPage + 1,
+        totalPages: pages.length,
+      });
+    }, 1500);
+    return () => clearTimeout(timer);
   }, [
     details,
     pages.length,
@@ -193,7 +209,6 @@ function ReaderContent() {
     chapterId,
     currentVariant?.title,
     recordProgress,
-    markChapterRead,
   ]);
 
   useEffect(() => {

@@ -132,12 +132,28 @@ export async function pullAndMergeCloudData(
     }
   }
 
-  for (const entry of Object.values(localLib)) {
-    const k = `${entry.manga.sourceId}:${entry.manga.id}`;
-    const inCloud = libRes.data?.some((r) => r.manga_key === k);
-    if (!inCloud) {
-      void pushLibraryEntry(userId, entry);
-    }
+  const cloudLibKeys = new Set(
+    (libRes.data ?? []).map((r) => r.manga_key as string)
+  );
+  const libBatch = Object.values(localLib)
+    .filter((entry) => !cloudLibKeys.has(`${entry.manga.sourceId}:${entry.manga.id}`))
+    .map((entry) => ({
+      user_id: userId,
+      manga_key: `${entry.manga.sourceId}:${entry.manga.id}`,
+      source_id: entry.manga.sourceId,
+      manga_id: entry.manga.id,
+      category: entry.category,
+      manga_json: entry.manga,
+      read_chapter_ids: entry.readChapterIds,
+      last_read_chapter_id: entry.lastReadChapterId ?? null,
+      last_read_chapter_title: entry.lastReadChapterTitle ?? null,
+      added_at: entry.addedAt,
+      updated_at: entry.lastReadAt ?? Date.now(),
+    }));
+  if (libBatch.length > 0) {
+    await supabase
+      .from("kuro_library")
+      .upsert(libBatch, { onConflict: "user_id,manga_key" });
   }
 
   const histMap = new Map<string, HistoryEntry>();

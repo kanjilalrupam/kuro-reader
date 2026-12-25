@@ -43,6 +43,10 @@ const ACTIVE_GROUPS = [
   { id: "group-anonymous", groupId: "f19ee895-ecd8-4061-a655-3d8f5c3aa7df" },
 ];
 
+const browseCache = new Map<string, { at: number; data: BrowseResult }>();
+const detailsCache = new Map<string, { at: number; data: MangaDetails }>();
+const BROWSE_TTL_MS = 2 * 60 * 1000;
+const DETAILS_TTL_MS = 3 * 60 * 1000;
 function normalizeTitle(title: string): string {
   return title
     .toLowerCase()
@@ -58,6 +62,11 @@ export async function browseUnified(params: {
   page: number;
 }): Promise<BrowseResult> {
   const { mode, format, query, page } = params;
+  const cacheKey = `${mode}:${format}:${page}:${query?.trim().toLowerCase() ?? ""}`;
+  const cached = browseCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < BROWSE_TTL_MS) {
+    return cached.data;
+  }
   const tasks: Array<Promise<BrowseResult>> = [];
 
   if (format === "all" || format === "manhwa") {
@@ -142,17 +151,30 @@ export async function browseUnified(params: {
     }
   }
 
-  return { items, hasNextPage, page };
+  const result = { items, hasNextPage, page };
+  if (items.length > 0) {
+    browseCache.set(cacheKey, { at: Date.now(), data: result });
+  }
+  return result;
 }
 
 export async function getMangaDetails(
   sourceId: string,
   mangaId: string
 ): Promise<MangaDetails> {
-  if (sourceId === "webtoons") return getWebtoonsDetails(mangaId);
-  if (sourceId === "asurascans") return getAsuraDetails(mangaId);
-  if (sourceId === "thunderscans") return getThunderDetails(mangaId);
-  return getMangaDexDetails(mangaId, sourceId);
+  const key = `${sourceId}:${mangaId}`;
+  const cached = detailsCache.get(key);
+  if (cached && Date.now() - cached.at < DETAILS_TTL_MS) {
+    return cached.data;
+  }
+  let data: MangaDetails;
+  if (sourceId === "webtoons") data = await getWebtoonsDetails(mangaId);
+  else if (sourceId === "asurascans") data = await getAsuraDetails(mangaId);
+  else if (sourceId === "thunderscans") data = await getThunderDetails(mangaId);
+  else data = await getMangaDexDetails(mangaId, sourceId);
+
+  detailsCache.set(key, { at: Date.now(), data });
+  return data;
 }
 
 export async function getChapterPages(

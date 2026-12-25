@@ -33,19 +33,16 @@ const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get("window");
 
 function WebtoonPage({ item }: { item: PageItem }) {
   const [ratio, setRatio] = useState(1.42);
-  useEffect(() => {
-    Image.getSize(
-      item.url,
-      (w, h) => {
-        if (w > 0 && h > 0) setRatio(h / w);
-      },
-      () => {}
-    );
-  }, [item.url]);
 
   return (
     <Image
       source={{ uri: item.url, headers: item.headers }}
+      onLoad={(e) => {
+        const src = e.nativeEvent?.source;
+        if (src && src.width > 0 && src.height > 0) {
+          setRatio(src.height / src.width);
+        }
+      }}
       style={{ width: SCREEN_W, height: SCREEN_W * ratio }}
       resizeMode="contain"
     />
@@ -118,17 +115,6 @@ export function ReaderScreen({
 
   useEffect(() => {
     if (pages.length === 0) return;
-    void recordProgress({
-      sourceId: manga.sourceId,
-      mangaId: manga.id,
-      mangaTitle: manga.title,
-      coverUrl: manga.coverUrl,
-      coverHeaders: manga.coverHeaders,
-      chapterId: chapter.id,
-      chapterTitle: chapter.title,
-      page: currentPage + 1,
-      totalPages: pages.length,
-    });
     void markChapterRead(
       manga.sourceId,
       manga.id,
@@ -136,6 +122,24 @@ export function ReaderScreen({
       true,
       chapter.title
     );
+  }, [pages.length, manga.sourceId, manga.id, chapter.id, chapter.title, markChapterRead]);
+
+  useEffect(() => {
+    if (pages.length === 0) return;
+    const timer = setTimeout(() => {
+      void recordProgress({
+        sourceId: manga.sourceId,
+        mangaId: manga.id,
+        mangaTitle: manga.title,
+        coverUrl: manga.coverUrl,
+        coverHeaders: manga.coverHeaders,
+        chapterId: chapter.id,
+        chapterTitle: chapter.title,
+        page: currentPage + 1,
+        totalPages: pages.length,
+      });
+    }, 1500);
+    return () => clearTimeout(timer);
   }, [
     pages.length,
     currentPage,
@@ -143,7 +147,6 @@ export function ReaderScreen({
     chapter.id,
     chapter.title,
     recordProgress,
-    markChapterRead,
   ]);
 
   function handlePageTap(x: number) {
