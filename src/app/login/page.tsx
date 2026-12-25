@@ -12,6 +12,7 @@ import {
   Loader2,
   LogOut,
   RefreshCw,
+  Upload,
   User,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -21,7 +22,7 @@ import {
   validateUsername,
 } from "@/lib/auth-validation";
 import { getAniListOAuthUrl } from "@/lib/anilist";
-import { useAniListAuth, useAuth, useSourceConfig } from "@/lib/storage";
+import { importCsvTrackingData, useAniListAuth, useAuth, useSourceConfig } from "@/lib/storage";
 import type { SourceInfo } from "@/lib/types";
 import { supabase } from "@/lib/supabase";
 
@@ -52,6 +53,33 @@ export default function LoginPage() {
   const { enabledIds, customSources } = useSourceConfig();
   const { aniListSession, importing: aniImporting, saveAniListSession, importAniListNow, disconnectAniList } = useAniListAuth();
   const [aniMsg, setAniMsg] = useState<string | null>(null);
+  const [csvOpen, setCsvOpen] = useState(false);
+  const [csvText, setCsvText] = useState("");
+  const [csvProgress, setCsvProgress] = useState<string | null>(null);
+
+  async function runCsvImport(raw: string) {
+    if (!raw.trim()) return;
+    setAniMsg(null);
+    setCsvProgress("Starting import...");
+    try {
+      const res = await importCsvTrackingData(
+        raw,
+        aniListSession?.token,
+        (done, total) => setCsvProgress(`Importing ${done} / ${total}...`)
+      );
+      setCsvProgress(null);
+      setCsvText("");
+      setCsvOpen(false);
+      setAniMsg(
+        `Imported ${res.imported} titles into Collection & History${
+          res.aniListSynced > 0 ? ` & synced ${res.aniListSynced} to AniList!` : "!"
+        }`
+      );
+    } catch (err) {
+      setCsvProgress(null);
+      setError(err instanceof Error ? err.message : "CSV import failed");
+    }
+  }
 
 
   const [builtinSources, setBuiltinSources] = useState<SourceInfo[]>([]);
@@ -524,6 +552,61 @@ export default function LoginPage() {
               </a>
             </div>
           )}
+          <div className="pt-3 border-t border-zinc-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-zinc-300">
+                CSV Import (Collection + AniList)
+              </span>
+              <button
+                type="button"
+                onClick={() => setCsvOpen((v) => !v)}
+                className="text-xs font-medium text-indigo-400 hover:text-indigo-300"
+              >
+                {csvOpen ? "Hide paste" : "Paste CSV"}
+              </button>
+            </div>
+            <label className="w-full h-10 rounded-xl bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 text-xs font-semibold text-zinc-200 flex items-center justify-center gap-2 cursor-pointer transition">
+              <Upload className="w-4 h-4 text-indigo-400" />
+              {csvProgress ?? "Upload CSV File"}
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                className="hidden"
+                disabled={Boolean(csvProgress)}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (typeof reader.result === "string") {
+                      void runCsvImport(reader.result);
+                    }
+                  };
+                  reader.readAsText(file);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+            {csvOpen && (
+              <div className="space-y-2">
+                <textarea
+                  value={csvText}
+                  onChange={(e) => setCsvText(e.target.value)}
+                  placeholder="Paste CSV (title,chapter,folder,url_mal,url_al,url_mu)..."
+                  rows={4}
+                  className="w-full p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-indigo-500/60"
+                />
+                <button
+                  type="button"
+                  disabled={Boolean(csvProgress) || !csvText.trim()}
+                  onClick={() => void runCsvImport(csvText)}
+                  className="w-full h-9 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white disabled:opacity-50 transition"
+                >
+                  {csvProgress ?? "Import Pasted CSV"}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </AppShell>

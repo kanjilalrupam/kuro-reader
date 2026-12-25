@@ -2,7 +2,8 @@
 
 import type { Session, User } from "@supabase/supabase-js";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { fetchAniListUserMangaList } from "./anilist";
+import { fetchAniListInfo, fetchAniListUserMangaList, updateAniListProgress } from "./anilist";
+import { fetchAniListCoversByIds, parseTrackingCsv } from "./csv-import";
 import { supabase } from "./supabase";
 import {
   clearCloudHistory,
@@ -739,4 +740,120 @@ export function useAniListAuth() {
   }, [update]);
 
   return { aniListSession, importing, saveAniListSession, importAniListNow, disconnectAniList };
+}
+export async function importCsvTrackingData(
+  csvText: string,
+  aniListToken?: string | null,
+  onProgress?: (done: number, total: number) => void
+): Promise<{ imported: number; aniListSynced: number }> {
+  if (typeof window === "undefined") return { imported: 0, aniListSynced: 0 };
+  const rows = parseTrackingCsv(csvText);
+  if (rows.length === 0) return { imported: 0, aniListSynced: 0 };
+
+  const ids = rows.map((r) => r.aniListId).filter((id): id is number => Boolean(id));
+  const coverMap = await fetchAniListCoversByIds(ids);
+
+  const rawLib = window.localStorage.getItem(KEYS.library);
+  const libMap: Record<string, LibraryEntry> = rawLib ? (JSON.parse(rawLib) as Record<string, LibraryEntry>) : {};
+  const existingByTitle = new Map<string, string>();
+  for (const [k, v] of Object.entries(libMap)) {
+    existingByTitle.set(normAniTitle(v.manga.title), k);
+  }
+
+  const rawHist = window.localStorage.getItem(KEYS.history);
+  const histList: HistoryEntry[] = rawHist ? (JSON.parse(rawHist) as HistoryEntry[]) : [];
+  const histByTitle = new Map<string, number>();
+  histList.forEach((h, idx) => histByTitle.set(normAniTitle(h.mangaTitle), idx));
+
+  const { data: authData } = await supabase.auth.getUser();
+  const uid = authData.user?.id ?? null;
+
+  let aniListSynced = 0;
+  const now = Date.now();
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    let alId = r.aniListId;
+    let meta = alId ? coverMap.get(alId) : undefined;
+    if (!meta && !alId) {
+      const info = await fetchAniListInfo(r.title);
+      if (info) {
+        alId = info.id;
+        meta = { title: info.title, coverUrl: info.coverUrl, siteUrl: info.siteUrl };
+      }
+    }
+
+    const finalTitle = meta?.title || r.title;
+    const finalCover = meta?.coverUrl || "";
+    const nt = normAniTitle(finalTitle);
+    const chLabel = r.chapter > 0 ? `Ch. ${r.chapter}` : undefined;
+    const ts = now - i * 1000;
+
+    const existingKey = existingByTitle.get(nt) ?? (alId ? `anilist:${alId}` : `csv:${nt}`);
+    const prevLib = libMap[existingKey];
+    const nextLib: LibraryEntry = prevLib
+      ? {
+          ...prevLib,
+          category: r.category,
+          lastReadChapterTitle: chLabel ?? prevLib.lastReadChapterTitle,
+          lastReadAt: Math.max(prevLib.lastReadAt ?? 0, ts),
+        }
+      : {
+          manga: {
+            id: alId ? String(alId) : nt,
+            sourceId: alId ? "anilist" : "mangadex",
+            title: finalTitle,
+            coverUrl: finalCover,
+          },
+          category: r.category,
+          addedAt: ts,
+          readChapterIds: [],
+          lastReadChapterTitle: chLabel,
+          lastReadAt: ts,
+        };
+    libMap[existingKey] = nextLib;
+    if (uid) void pushLibraryEntry(uid, nextLib);
+
+    if (r.chapter > 0) {
+      const hIdx = histByTitle.get(nt);
+      const hEntry: HistoryEntry = {
+        id: alId ? `anilist:${alId}` : `csv:${nt}`,
+        sourceId: alId ? "anilist" : "mangadex",
+        mangaId: alId ? String(alId) : nt,
+        mangaTitle: finalTitle,
+        coverUrl: finalCover,
+        chapterId: `ch-${r.chapter}`,
+        chapterTitle: `Ch. ${r.chapter}`,
+        page: r.chapter,
+        totalPages: r.chapter,
+        updatedAt: ts,
+      };
+      if (hIdx === undefined) {
+        histList.push(hEntry);
+        histByTitle.set(nt, histList.length - 1);
+      } else {
+        histList[hIdx] = { ...histList[hIdx], ...hEntry };
+      }
+      if (uid) void pushHistoryEntry(uid, hEntry);
+    }
+
+    if (aniListToken && alId) {
+      const ok = await updateAniListProgress({
+        token: aniListToken,
+        mediaId: alId,
+        progress: r.chapter,
+        status: r.aniStatus,
+      });
+      if (ok) aniListSynced++;
+      await new Promise((res) => setTimeout(res, 350));
+    }
+
+    onProgress?.(i + 1, rows.length);
+  }
+
+  histList.sort((a, b) => b.updatedAt - a.updatedAt);
+  window.localStorage.setItem(KEYS.library, JSON.stringify(libMap));
+  window.localStorage.setItem(KEYS.history, JSON.stringify(histList.slice(0, 120)));
+  window.dispatchEvent(new Event("kuro-storage-change"));
+  return { imported: rows.length, aniListSynced };
 }

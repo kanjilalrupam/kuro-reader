@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   ActivityIndicator,
   Linking,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -20,6 +21,7 @@ import {
   Moon,
   RefreshCw,
   Sun,
+  Upload,
   User,
 } from "lucide-react-native";
 import {
@@ -31,12 +33,15 @@ import { getAniListOAuthUrl } from "../sources/anilist";
 import { ACTIVE_SOURCES_LIST } from "../sources/unified";
 
 import { supabase } from "../lib/supabase";
-import { useAniListAuth, useAuth } from "../storage/store";
+import { importCsvTrackingData, useAniListAuth, useAuth } from "../storage/store";
 import { useTheme } from "../theme";
 export function AccountScreen() {
   const { mode: themeMode, colors, toggleTheme } = useTheme();
   const { aniListSession, importing: aniImporting, importAniListNow, disconnectAniList } = useAniListAuth();
   const [aniMsg, setAniMsg] = useState<string | null>(null);
+  const [csvModalOpen, setCsvModalOpen] = useState(false);
+  const [csvText, setCsvText] = useState("");
+  const [csvProgress, setCsvProgress] = useState<string | null>(null);
   const {
     user,
     username,
@@ -495,7 +500,103 @@ export function AccountScreen() {
             </TouchableOpacity>
           </View>
         )}
+        <TouchableOpacity
+          onPress={() => setCsvModalOpen(true)}
+          style={[styles.signOutBtn, { backgroundColor: colors.bg, borderColor: colors.border }]}
+        >
+          <Upload size={15} color="#818cf8" />
+          <Text style={[styles.signOutText, { color: colors.text }]}>
+            Import CSV (Collection + AniList)
+          </Text>
+        </TouchableOpacity>
       </View>
+
+      <Modal
+        visible={csvModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setCsvModalOpen(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "flex-end" }}>
+          <View
+            style={{
+              backgroundColor: colors.surface,
+              borderTopLeftRadius: 22,
+              borderTopRightRadius: 22,
+              borderTopWidth: 1,
+              borderColor: colors.border,
+              padding: 18,
+              gap: 12,
+            }}
+          >
+            <Text style={[styles.sourcesTitle, { color: colors.text }]}>
+              Import CSV to Collection &amp; AniList
+            </Text>
+            <Text style={[styles.sourcesSub, { color: colors.textMuted }]}>
+              Paste your CSV export (title,chapter,folder,url_mal,url_al,url_mu):
+            </Text>
+            <TextInput
+              value={csvText}
+              onChangeText={setCsvText}
+              multiline
+              numberOfLines={6}
+              placeholder="Paste CSV text here..."
+              placeholderTextColor={colors.textMuted}
+              style={[
+                styles.input,
+                {
+                  height: 140,
+                  textAlignVertical: "top",
+                  paddingTop: 10,
+                  backgroundColor: colors.bg,
+                  borderColor: colors.border,
+                  color: colors.text,
+                },
+              ]}
+            />
+            {csvProgress && (
+              <Text style={[styles.success, { color: "#818cf8" }]}>{csvProgress}</Text>
+            )}
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <TouchableOpacity
+                onPress={() => setCsvModalOpen(false)}
+                style={[styles.cancelSmallBtn, { flex: 1, height: 44, alignItems: "center", backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border }]}
+              >
+                <Text style={[styles.cancelSmallText, { color: colors.text }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                disabled={Boolean(csvProgress) || !csvText.trim()}
+                onPress={async () => {
+                  setCsvProgress("Importing...");
+                  try {
+                    const res = await importCsvTrackingData(
+                      csvText,
+                      aniListSession?.token,
+                      (done, total) => setCsvProgress(`Importing ${done} / ${total}...`)
+                    );
+                    setCsvProgress(null);
+                    setCsvText("");
+                    setCsvModalOpen(false);
+                    setAniMsg(
+                      `Imported ${res.imported} titles into Collection & History${
+                        res.aniListSynced > 0 ? ` & synced ${res.aniListSynced} to AniList!` : "!"
+                      }`
+                    );
+                  } catch (e) {
+                    setCsvProgress(null);
+                    setError(e instanceof Error ? e.message : "CSV import failed");
+                  }
+                }}
+                style={[styles.primaryBtn, { flex: 2, height: 44, paddingVertical: 0 }]}
+              >
+                <Text style={styles.primaryBtnText}>
+                  {csvProgress ? "Importing..." : "Import CSV"}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }

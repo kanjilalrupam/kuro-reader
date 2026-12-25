@@ -408,7 +408,7 @@ export async function updateAniListProgress(params: {
   status?: "CURRENT" | "COMPLETED" | "PLANNING" | "PAUSED" | "DROPPED";
 }): Promise<boolean> {
   const { token, mediaId, progress, status = "CURRENT" } = params;
-  if (!token || !mediaId || progress < 1) return false;
+  if (!token || !mediaId || progress < 0) return false;
   try {
     const res = await fetch(ANILIST_ENDPOINT, {
       method: "POST",
