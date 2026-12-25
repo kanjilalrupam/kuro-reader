@@ -231,30 +231,33 @@ export async function enrichWithAniList<
     }
   }
 
-  if (uncached.length > 0) {
+  for (let start = 0; start < uncached.length; start += 12) {
+    const chunk = uncached.slice(start, start + 12);
     try {
-      const varDefs = uncached.map((_, i) => `$s${i}: String`).join(", ");
-      const fields = uncached
+      const varDefs = chunk.map((_, i) => `$s${i}: String`).join(", ");
+      const fields = chunk
         .map(
           (_, i) => `
-          m${i}: Media(search: $s${i}, type: MANGA, sort: [SEARCH_MATCH, POPULARITY_DESC]) {
-            id
-            title { english romaji native }
-            synonyms
-            coverImage { extraLarge large }
-            averageScore
-            siteUrl
+          m${i}: Page(page: 1, perPage: 1) {
+            media(search: $s${i}, type: MANGA, sort: [SEARCH_MATCH, POPULARITY_DESC]) {
+              id
+              title { english romaji native }
+              synonyms
+              coverImage { extraLarge large }
+              averageScore
+              siteUrl
+            }
           }`
         )
         .join("\n");
       const query = `query (${varDefs}) { ${fields} }`;
       const variables: Record<string, string> = {};
-      uncached.forEach((u, i) => {
+      chunk.forEach((u, i) => {
         variables[`s${i}`] = u.search;
       });
 
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
+      const timer = setTimeout(() => controller.abort(), 5000);
       const res = await fetch(ANILIST_ENDPOINT, {
         method: "POST",
         signal: controller.signal,
@@ -271,17 +274,19 @@ export async function enrichWithAniList<
           data?: Record<
             string,
             {
-              id: number;
-              title?: { english?: string; romaji?: string; native?: string };
-              synonyms?: string[];
-              coverImage?: { extraLarge?: string; large?: string };
-              averageScore?: number | null;
-              siteUrl?: string;
+              media?: Array<{
+                id: number;
+                title?: { english?: string; romaji?: string; native?: string };
+                synonyms?: string[];
+                coverImage?: { extraLarge?: string; large?: string };
+                averageScore?: number | null;
+                siteUrl?: string;
+              }>;
             } | null
           >;
         };
-        uncached.forEach((u, i) => {
-          const m = json.data?.[`m${i}`];
+        chunk.forEach((u, i) => {
+          const m = json.data?.[`m${i}`]?.media?.[0];
           if (!m) {
             cache.set(u.key, null);
             return;

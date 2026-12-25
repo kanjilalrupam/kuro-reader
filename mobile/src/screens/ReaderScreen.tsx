@@ -145,7 +145,7 @@ export function ReaderScreen({
       initialChapters && initialChapters.length > 0
         ? Promise.resolve(initialChapters)
         : getMangaDetails(manga.sourceId, manga.id).then((d) => d.chapters),
-      getChapterPages(manga.sourceId, chapter.id),
+      getChapterPages(chapter.sourceId || manga.sourceId, chapter.id),
     ])
       .then(([chList, pageList]) => {
         if (!active) return;

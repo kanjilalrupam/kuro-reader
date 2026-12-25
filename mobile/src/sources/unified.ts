@@ -5,7 +5,7 @@ import type {
   MangaItem,
   PageItem,
 } from "../types";
-import { enrichWithAniList } from "./anilist";
+import { enrichWithAniList, fetchAniListInfo } from "./anilist";
 import { browseAsura, getAsuraDetails, getAsuraPages } from "./asurascans";
 import {
   browseMangaDex,
@@ -228,6 +228,53 @@ export async function getMangaDetails(
   else if (sourceId === "asurascans") data = await getAsuraDetails(mangaId);
   else if (sourceId === "thunderscans") data = await getThunderDetails(mangaId);
   else data = await getMangaDexDetails(mangaId, sourceId);
+
+  // Fallback across other sources if primary source has 0 chapters (e.g. DMCA on MangaDex)
+  if (data.chapters.length === 0) {
+    try {
+      const ani = await fetchAniListInfo(data.title);
+      const searchTitles = Array.from(
+        new Set(
+          [ani?.title, data.title, ...(ani?.altTitles ?? [])]
+            .filter((t): t is string => Boolean(t && t.trim().length > 1))
+        )
+      ).slice(0, 3);
+
+      const normTargets = new Set(searchTitles.map((t) => normalizeTitle(t)));
+
+      for (const q of searchTitles) {
+        if (data.chapters.length > 0) break;
+        const candidates = await Promise.allSettled([
+          sourceId !== "asurascans" ? browseAsura({ mode: "search", query: q, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
+          sourceId !== "thunderscans" ? browseThunderScans({ mode: "search", query: q, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
+          sourceId !== "webtoons" ? browseWebtoons({ mode: "search", query: q, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
+        ]);
+
+        for (const cRes of candidates) {
+          if (cRes.status !== "fulfilled") continue;
+          const match = cRes.value.items.find((it) => {
+            const n = normalizeTitle(it.title);
+            return normTargets.has(n) || Array.from(normTargets).some((t) => n.includes(t) || t.includes(n));
+          });
+          if (!match) continue;
+          try {
+            let altDetails: MangaDetails | null = null;
+            if (match.sourceId === "asurascans") altDetails = await getAsuraDetails(match.id);
+            else if (match.sourceId === "thunderscans") altDetails = await getThunderDetails(match.id);
+            else if (match.sourceId === "webtoons") altDetails = await getWebtoonsDetails(match.id);
+            if (altDetails && altDetails.chapters.length > 0) {
+              data = { ...data, chapters: altDetails.chapters };
+              break;
+            }
+          } catch {
+            // Try next candidate
+          }
+        }
+      }
+    } catch {
+      // Ignore fallback errors
+    }
+  }
 
   detailsCache.set(key, { at: Date.now(), data });
   return data;
