@@ -12,6 +12,11 @@ import {
   getMangaDexPages,
 } from "./mangadex";
 import {
+  browseThunderScans,
+  getThunderDetails,
+  getThunderPages,
+} from "./thunderscans";
+import {
   browseWebtoons,
   getWebtoonsDetails,
   getWebtoonsPages,
@@ -25,7 +30,17 @@ const ACTIVE_GROUPS = [
   { id: "group-vortex", groupId: "13e87775-f8b2-4d5f-a814-8dc245820e5a" },
   { id: "group-temple", groupId: "5cfa33f2-c6ea-4928-bf38-9279363bf580" },
   { id: "group-realm", groupId: "eb888eff-7e36-4f24-bd5d-db0b1c774443" },
+  { id: "group-kdt", groupId: "151f8626-0ccd-4625-86f0-4421017ce04d" },
+  { id: "group-stonescape", groupId: "2c6c02a1-1983-4444-84a8-c3da32661c39" },
+  { id: "group-manhuaplus", groupId: "74546d4d-9b9e-4603-8677-a01ba3d13a23" },
+  { id: "group-rokari", groupId: "c74cebee-e614-4e59-beab-1d6bec659bf1" },
+  { id: "group-bbl", groupId: "93580c62-0eb2-43e1-96ba-2b6edcc7b067" },
+  { id: "group-speedcat", groupId: "94f93c23-514e-4774-8984-ce37c8220789" },
+  { id: "group-rehashed", groupId: "7b732453-78c6-43c4-9e07-75a201f97a8a" },
+  { id: "group-reaper", groupId: "60cd2475-b73b-4347-ba3f-a91b913a965e" },
+  { id: "group-tcb", groupId: "db85f2a1-d69b-4181-a7a0-aa37db4bcbcf" },
   { id: "group-lht", groupId: "24adf288-d0e3-4d34-b342-bf8c189aacaa" },
+  { id: "group-anonymous", groupId: "f19ee895-ecd8-4061-a655-3d8f5c3aa7df" },
 ];
 
 function normalizeTitle(title: string): string {
@@ -48,6 +63,7 @@ export async function browseUnified(params: {
   if (format === "all" || format === "manhwa") {
     tasks.push(browseWebtoons({ mode, query, page }));
     tasks.push(browseAsura({ mode, query, page }));
+    tasks.push(browseThunderScans({ mode, query, page }));
     tasks.push(
       browseMangaDex({
         sourceId: "mangadex-manhwa",
@@ -90,10 +106,10 @@ export async function browseUnified(params: {
   }
 
   if (mode === "latest") {
-    const start = ((page - 1) * 3) % ACTIVE_GROUPS.length;
+    const start = ((page - 1) * 4) % ACTIVE_GROUPS.length;
     const slice = [
-      ...ACTIVE_GROUPS.slice(start, start + 3),
-      ...ACTIVE_GROUPS.slice(0, Math.max(0, 3 - (ACTIVE_GROUPS.length - start))),
+      ...ACTIVE_GROUPS.slice(start, start + 4),
+      ...ACTIVE_GROUPS.slice(0, Math.max(0, 4 - (ACTIVE_GROUPS.length - start))),
     ];
     for (const g of slice) {
       tasks.push(
@@ -135,6 +151,7 @@ export async function getMangaDetails(
 ): Promise<MangaDetails> {
   if (sourceId === "webtoons") return getWebtoonsDetails(mangaId);
   if (sourceId === "asurascans") return getAsuraDetails(mangaId);
+  if (sourceId === "thunderscans") return getThunderDetails(mangaId);
   return getMangaDexDetails(mangaId, sourceId);
 }
 
@@ -144,5 +161,6 @@ export async function getChapterPages(
 ): Promise<PageItem[]> {
   if (sourceId === "webtoons") return getWebtoonsPages(chapterId);
   if (sourceId === "asurascans") return getAsuraPages(chapterId);
+  if (sourceId === "thunderscans") return getThunderPages(chapterId);
   return getMangaDexPages(chapterId);
 }
