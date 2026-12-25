@@ -4,6 +4,7 @@ import { CustomRestSource } from "./custom";
 import { KuroShowcaseSource } from "./kuro-showcase";
 import { MangaDexSource } from "./mangadex";
 import { SuwayomiSource } from "./suwayomi";
+import { WebtoonsSource } from "./webtoons";
 
 const BUILTIN_SOURCES: MangaSource[] = [
   new MangaDexSource({
@@ -159,6 +160,7 @@ const BUILTIN_SOURCES: MangaSource[] = [
     groupId: "f19ee895-ecd8-4061-a655-3d8f5c3aa7df",
     description: "/a/nonymous releases.",
   }),
+  new WebtoonsSource(),
   new SuwayomiSource(),
   new KuroShowcaseSource(),
 ];

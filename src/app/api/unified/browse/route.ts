@@ -46,6 +46,7 @@ export async function GET(req: NextRequest) {
       sourceIdsToQuery = [
         "mangadex-manhwa",
         ...(mode === "latest" ? rotatedGroups : []),
+        "webtoons",
         "suwayomi",
         "kuro-showcase",
         ...customIds,
@@ -54,6 +55,7 @@ export async function GET(req: NextRequest) {
       sourceIdsToQuery = [
         "mangadex-manga",
         ...(mode === "latest" ? rotatedGroups : []),
+        "webtoons",
         "suwayomi",
         "kuro-showcase",
         ...customIds,
@@ -69,6 +71,7 @@ export async function GET(req: NextRequest) {
         "mangadex",
         "mangadex-manhwa",
         ...(mode === "latest" ? rotatedGroups : groupIds.slice(0, 3)),
+        "webtoons",
         "suwayomi",
         "kuro-showcase",
         ...customIds,
