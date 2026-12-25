@@ -138,7 +138,7 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
           <ArrowLeft size={20} color="#ffffff" />
         </TouchableOpacity>
         <Text numberOfLines={1} style={styles.topTitle}>
-          {details?.title ?? manga.title}
+          {aniList?.title ?? details?.title ?? manga.title}
         </Text>
         {(details?.webUrl || manga.webUrl) && (
           <TouchableOpacity
@@ -191,8 +191,8 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
               {(details.coverUrl || aniList?.coverUrl) ? (
                 <Image
                   source={{
-                    uri: details.coverUrl || aniList?.coverUrl || "",
-                    headers: details.coverUrl ? details.coverHeaders : undefined,
+                    uri: aniList?.coverUrl || details.coverUrl || "",
+                    headers: !aniList?.coverUrl && details.coverUrl ? details.coverHeaders : undefined,
                   }}
                   style={styles.backdrop}
                   blurRadius={18}
@@ -204,15 +204,20 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
                 <View style={styles.heroRow}>
                   <Image
                     source={{
-                      uri: details.coverUrl || aniList?.coverUrl || "",
-                      headers: details.coverUrl ? details.coverHeaders : undefined,
+                      uri: aniList?.coverUrl || details.coverUrl || "",
+                      headers: !aniList?.coverUrl && details.coverUrl ? details.coverHeaders : undefined,
                     }}
                     style={styles.cover}
                   />
                   <View style={styles.heroMeta}>
-                    <Text style={styles.title}>{details.title}</Text>
+                    <Text style={styles.title}>{aniList?.title || details.title}</Text>
                     {details.author && (
                       <Text style={styles.author}>{details.author}</Text>
+                    )}
+                    {aniList && aniList.altTitles.length > 0 && (
+                      <Text numberOfLines={2} style={styles.altTitles}>
+                        Alt: {aniList.altTitles.slice(0, 4).join(" • ")}
+                      </Text>
                     )}
                     <View style={styles.badges}>
                       {details.isWebtoon && (
@@ -524,6 +529,7 @@ const styles = StyleSheet.create({
   heroMeta: { flex: 1, gap: 6, justifyContent: "center" },
   title: { color: "#ffffff", fontSize: 18, fontWeight: "700", lineHeight: 23 },
   author: { color: "#a1a1aa", fontSize: 13 },
+  altTitles: { color: "#94a3b8", fontSize: 11, lineHeight: 15 },
   badges: { flexDirection: "row", gap: 6, marginTop: 2 },
   webtoonBadge: {
     backgroundColor: "#7c3aed",

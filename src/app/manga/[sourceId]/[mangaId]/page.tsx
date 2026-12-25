@@ -181,7 +181,7 @@ function MangaDetailContent() {
               {(details.coverUrl || aniList?.coverUrl) && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={details.coverUrl || aniList?.coverUrl || ""}
+                  src={aniList?.coverUrl || details.coverUrl || ""}
                   alt=""
                   className="absolute inset-0 w-full h-full object-cover opacity-15 blur-2xl scale-110 pointer-events-none"
                 />
@@ -192,7 +192,7 @@ function MangaDetailContent() {
                     {(details.coverUrl || aniList?.coverUrl) ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={details.coverUrl || aniList?.coverUrl || ""}
+                        src={aniList?.coverUrl || details.coverUrl || ""}
                         alt={details.title}
                         className="w-full h-full object-cover"
                       />
@@ -225,8 +225,13 @@ function MangaDetailContent() {
                       )}
                     </div>
                     <h1 className="text-2xl sm:text-3xl font-bold text-white leading-tight">
-                      {details.title}
+                      {aniList?.title || details.title}
                     </h1>
+                    {aniList && aniList.altTitles.length > 0 && (
+                      <p className="text-xs text-zinc-400 mt-1 line-clamp-2">
+                        Alternative names: {aniList.altTitles.slice(0, 5).join(" • ")}
+                      </p>
+                    )}
                     {(details.author || details.artist) && (
                       <p className="text-sm text-zinc-400 mt-1">
                         {details.author}

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { enrichWithAniList } from "@/lib/anilist";
 import { getSourceById, listBuiltinSources } from "@/lib/sources/registry";
 import { parseCustomSourcesHeader } from "@/lib/sources/request-helpers";
 import type { MangaItem } from "@/lib/types";
@@ -110,8 +111,9 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const enriched = await enrichWithAniList(merged, 18);
     return NextResponse.json({
-      items: merged,
+      items: enriched,
       hasNextPage,
       page,
     });

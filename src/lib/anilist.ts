@@ -15,6 +15,7 @@ export interface AniListMangaInfo {
   title: string;
   romajiTitle?: string;
   nativeTitle?: string;
+  altTitles: string[];
   coverUrl: string;
   bannerUrl?: string;
   averageScore?: number | null;
@@ -35,6 +36,7 @@ query ($search: String) {
       romaji
       native
     }
+    synonyms
     coverImage {
       extraLarge
       large
@@ -76,6 +78,25 @@ function cleanTitle(raw: string): string {
     .trim();
 }
 
+function buildAltTitles(
+  primary: string,
+  romaji?: string,
+  native?: string,
+  synonyms?: string[]
+): string[] {
+  const seen = new Set<string>([primary.toLowerCase()]);
+  const out: string[] = [];
+  for (const candidate of [romaji, native, ...(synonyms ?? [])]) {
+    const trimmed = candidate?.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
 export async function fetchAniListInfo(
   rawTitle: string
 ): Promise<AniListMangaInfo | null> {
@@ -86,8 +107,11 @@ export async function fetchAniListInfo(
   if (cache.has(key)) return cache.get(key) ?? null;
 
   try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
     const res = await fetch(ANILIST_ENDPOINT, {
       method: "POST",
+      signal: controller.signal,
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
@@ -97,12 +121,14 @@ export async function fetchAniListInfo(
         variables: { search },
       }),
     });
+    clearTimeout(timer);
     if (!res.ok) return null;
     const json = (await res.json()) as {
       data?: {
         Media?: {
           id: number;
           title?: { english?: string; romaji?: string; native?: string };
+          synonyms?: string[];
           coverImage?: { extraLarge?: string; large?: string };
           bannerImage?: string;
           averageScore?: number | null;
@@ -162,11 +188,18 @@ export async function fetchAniListInfo(
         }
       : null;
 
+    const primaryTitle = m.title?.english || m.title?.romaji || search;
     const result: AniListMangaInfo = {
       id: m.id,
-      title: m.title?.english || m.title?.romaji || search,
+      title: primaryTitle,
       romajiTitle: m.title?.romaji,
       nativeTitle: m.title?.native,
+      altTitles: buildAltTitles(
+        primaryTitle,
+        m.title?.romaji,
+        m.title?.native,
+        m.synonyms
+      ),
       coverUrl: m.coverImage?.extraLarge || m.coverImage?.large || "",
       bannerUrl: m.bannerImage ?? undefined,
       averageScore: m.averageScore,
@@ -180,4 +213,111 @@ export async function fetchAniListInfo(
   } catch {
     return null;
   }
+}
+
+export async function enrichWithAniList<
+  T extends { title: string; coverUrl: string; coverHeaders?: Record<string, string> }
+>(items: T[], maxItems = 18): Promise<T[]> {
+  if (items.length === 0) return items;
+
+  const targetSlice = items.slice(0, maxItems);
+  const uncached: Array<{ idx: number; search: string; key: string }> = [];
+
+  for (let i = 0; i < targetSlice.length; i++) {
+    const search = cleanTitle(targetSlice[i].title);
+    const key = search.toLowerCase();
+    if (search && !cache.has(key)) {
+      uncached.push({ idx: i, search, key });
+    }
+  }
+
+  if (uncached.length > 0) {
+    try {
+      const varDefs = uncached.map((_, i) => `$s${i}: String`).join(", ");
+      const fields = uncached
+        .map(
+          (_, i) => `
+          m${i}: Media(search: $s${i}, type: MANGA, sort: SEARCH_MATCH) {
+            id
+            title { english romaji native }
+            synonyms
+            coverImage { extraLarge large }
+            averageScore
+            siteUrl
+          }`
+        )
+        .join("\n");
+      const query = `query (${varDefs}) { ${fields} }`;
+      const variables: Record<string, string> = {};
+      uncached.forEach((u, i) => {
+        variables[`s${i}`] = u.search;
+      });
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const res = await fetch(ANILIST_ENDPOINT, {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ query, variables }),
+      });
+      clearTimeout(timer);
+
+      if (res.ok) {
+        const json = (await res.json()) as {
+          data?: Record<
+            string,
+            {
+              id: number;
+              title?: { english?: string; romaji?: string; native?: string };
+              synonyms?: string[];
+              coverImage?: { extraLarge?: string; large?: string };
+              averageScore?: number | null;
+              siteUrl?: string;
+            } | null
+          >;
+        };
+        uncached.forEach((u, i) => {
+          const m = json.data?.[`m${i}`];
+          if (!m) {
+            cache.set(u.key, null);
+            return;
+          }
+          const primary = m.title?.english || m.title?.romaji || u.search;
+          cache.set(u.key, {
+            id: m.id,
+            title: primary,
+            romajiTitle: m.title?.romaji,
+            nativeTitle: m.title?.native,
+            altTitles: buildAltTitles(
+              primary,
+              m.title?.romaji,
+              m.title?.native,
+              m.synonyms
+            ),
+            coverUrl: m.coverImage?.extraLarge || m.coverImage?.large || "",
+            averageScore: m.averageScore,
+            siteUrl: m.siteUrl || `https://anilist.co/manga/${m.id}`,
+          });
+        });
+      }
+    } catch {
+      // Keep source metadata on network error/timeout
+    }
+  }
+
+  return items.map((item) => {
+    const search = cleanTitle(item.title);
+    const info = search ? cache.get(search.toLowerCase()) : null;
+    if (!info) return item;
+    return {
+      ...item,
+      title: info.title || item.title,
+      coverUrl: info.coverUrl || item.coverUrl,
+      coverHeaders: info.coverUrl ? undefined : item.coverHeaders,
+    };
+  });
 }

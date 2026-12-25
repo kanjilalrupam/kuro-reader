@@ -5,6 +5,7 @@ import type {
   MangaItem,
   PageItem,
 } from "../types";
+import { enrichWithAniList } from "./anilist";
 import { browseAsura, getAsuraDetails, getAsuraPages } from "./asurascans";
 import {
   browseMangaDex,
@@ -205,7 +206,8 @@ export async function browseUnified(params: {
     idx++;
   }
 
-  const result = { items, hasNextPage, page };
+  const enrichedItems = await enrichWithAniList(items, 18);
+  const result = { items: enrichedItems, hasNextPage, page };
   if (items.length > 0) {
     browseCache.set(cacheKey, { at: Date.now(), data: result });
   }
