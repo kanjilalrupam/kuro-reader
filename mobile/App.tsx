@@ -2,7 +2,8 @@ import React, { useEffect, useState } from "react";
 import { BackHandler, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { BookMarked, Clock, Compass, Sparkles } from "lucide-react-native";
+import { BookMarked, Clock, Compass, Sparkles, User } from "lucide-react-native";
+import { AccountScreen } from "./src/screens/AccountScreen";
 import { BrowseScreen } from "./src/screens/BrowseScreen";
 import { HistoryScreen } from "./src/screens/HistoryScreen";
 import { LibraryScreen } from "./src/screens/LibraryScreen";
@@ -11,7 +12,7 @@ import { ReaderScreen } from "./src/screens/ReaderScreen";
 import { UpdatesScreen } from "./src/screens/UpdatesScreen";
 import type { Chapter, MangaItem } from "./src/types";
 
-type Tab = "library" | "browse" | "updates" | "history";
+type Tab = "library" | "browse" | "updates" | "history" | "account";
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("browse");
@@ -87,6 +88,7 @@ export default function App() {
                   }
                 />
               )}
+              {tab === "account" && <AccountScreen />}
             </View>
 
             <View style={styles.tabBar}>
@@ -96,6 +98,7 @@ export default function App() {
                   ["browse", "Browse", Compass],
                   ["updates", "Updates", Sparkles],
                   ["history", "History", Clock],
+                  ["account", "Account", User],
                 ] as const
               ).map(([key, label, Icon]) => {
                 const active = tab === key;

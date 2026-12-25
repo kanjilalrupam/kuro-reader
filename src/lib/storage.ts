@@ -1,6 +1,15 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import type { Session, User } from "@supabase/supabase-js";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { supabase } from "./supabase";
+import {
+  clearCloudHistory,
+  deleteLibraryEntry,
+  pullAndMergeCloudData,
+  pushHistoryEntry,
+  pushLibraryEntry,
+} from "./sync";
 import type {
   CustomSourceManifest,
   HistoryEntry,
@@ -134,21 +143,25 @@ export function useLibrary() {
 
   const addOrUpdateManga = useCallback(
     (manga: MangaItem, category: LibraryCategory = "Reading") => {
+      let savedEntry: LibraryEntry | null = null;
       update((prev) => {
         const key = mangaKey(manga.sourceId, manga.id);
         const existing = prev[key];
-        return {
-          ...prev,
-          [key]: {
-            manga,
-            category,
-            addedAt: existing?.addedAt ?? Date.now(),
-            readChapterIds: existing?.readChapterIds ?? [],
-            lastReadChapterId: existing?.lastReadChapterId,
-            lastReadChapterTitle: existing?.lastReadChapterTitle,
-            lastReadAt: existing?.lastReadAt,
-          },
+        savedEntry = {
+          manga,
+          category,
+          addedAt: existing?.addedAt ?? Date.now(),
+          readChapterIds: existing?.readChapterIds ?? [],
+          lastReadChapterId: existing?.lastReadChapterId,
+          lastReadChapterTitle: existing?.lastReadChapterTitle,
+          lastReadAt: existing?.lastReadAt ?? Date.now(),
         };
+        return { ...prev, [key]: savedEntry };
+      });
+      void supabase.auth.getUser().then(({ data }) => {
+        if (data.user && savedEntry) {
+          void pushLibraryEntry(data.user.id, savedEntry);
+        }
       });
     },
     [update]
@@ -156,10 +169,16 @@ export function useLibrary() {
 
   const removeManga = useCallback(
     (sourceId: string, mangaId: string) => {
+      const key = mangaKey(sourceId, mangaId);
       update((prev) => {
         const next = { ...prev };
-        delete next[mangaKey(sourceId, mangaId)];
+        delete next[key];
         return next;
+      });
+      void supabase.auth.getUser().then(({ data }) => {
+        if (data.user) {
+          void deleteLibraryEntry(data.user.id, key);
+        }
       });
     },
     [update]
@@ -173,6 +192,7 @@ export function useLibrary() {
       read: boolean,
       chapterTitle?: string
     ) => {
+      let updatedEntry: LibraryEntry | null = null;
       update((prev) => {
         const key = mangaKey(sourceId, mangaId);
         const existing = prev[key];
@@ -180,17 +200,20 @@ export function useLibrary() {
         const set = new Set(existing.readChapterIds);
         if (read) set.add(chapterId);
         else set.delete(chapterId);
-        return {
-          ...prev,
-          [key]: {
-            ...existing,
-            readChapterIds: Array.from(set),
-            lastReadChapterId: read ? chapterId : existing.lastReadChapterId,
-            lastReadChapterTitle:
-              read && chapterTitle ? chapterTitle : existing.lastReadChapterTitle,
-            lastReadAt: read ? Date.now() : existing.lastReadAt,
-          },
+        updatedEntry = {
+          ...existing,
+          readChapterIds: Array.from(set),
+          lastReadChapterId: read ? chapterId : existing.lastReadChapterId,
+          lastReadChapterTitle:
+            read && chapterTitle ? chapterTitle : existing.lastReadChapterTitle,
+          lastReadAt: read ? Date.now() : existing.lastReadAt,
         };
+        return { ...prev, [key]: updatedEntry };
+      });
+      void supabase.auth.getUser().then(({ data }) => {
+        if (data.user && updatedEntry) {
+          void pushLibraryEntry(data.user.id, updatedEntry);
+        }
       });
     },
     [update]
@@ -214,8 +237,13 @@ export function useHistory() {
 
   const recordProgress = useCallback(
     (entry: Omit<HistoryEntry, "id" | "updatedAt">) => {
+      const id = `${entry.sourceId}:${entry.mangaId}:${entry.chapterId}`;
+      const fullEntry: HistoryEntry = {
+        ...entry,
+        id,
+        updatedAt: Date.now(),
+      };
       update((prev) => {
-        const id = `${entry.sourceId}:${entry.mangaId}:${entry.chapterId}`;
         const filtered = prev.filter(
           (item) =>
             !(
@@ -224,10 +252,12 @@ export function useHistory() {
               item.chapterId === entry.chapterId
             )
         );
-        return [
-          { ...entry, id, updatedAt: Date.now() },
-          ...filtered,
-        ].slice(0, 100);
+        return [fullEntry, ...filtered].slice(0, 100);
+      });
+      void supabase.auth.getUser().then(({ data }) => {
+        if (data.user) {
+          void pushHistoryEntry(data.user.id, fullEntry);
+        }
       });
     },
     [update]
@@ -235,6 +265,11 @@ export function useHistory() {
 
   const clearHistory = useCallback(() => {
     update([]);
+    void supabase.auth.getUser().then(({ data }) => {
+      if (data.user) {
+        void clearCloudHistory(data.user.id);
+      }
+    });
   }, [update]);
 
   const removeHistoryItem = useCallback(
@@ -358,4 +393,87 @@ export function importBackupJson(raw: string): void {
   if (parsed.settings) writeJson(KEYS.settings, parsed.settings);
   if (parsed.enabledSources) writeJson(KEYS.enabledSources, parsed.enabledSources);
   if (parsed.customSources) writeJson(KEYS.customSources, parsed.customSources);
+}
+export function useAuth() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+
+  const syncNow = useCallback(async (userId: string) => {
+    setSyncing(true);
+    try {
+      const localLib = readJson<Record<string, LibraryEntry>>(KEYS.library, {});
+      const localHist = readJson<HistoryEntry[]>(KEYS.history, []);
+      const merged = await pullAndMergeCloudData(userId, localLib, localHist);
+      writeJson(KEYS.library, merged.library);
+      writeJson(KEYS.history, merged.history);
+    } finally {
+      setSyncing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        setSession(data.session ?? null);
+        setUser(data.session?.user ?? null);
+        setLoading(false);
+        if (data.session?.user) {
+          void syncNow(data.session.user.id);
+        }
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setUser(nextSession?.user ?? null);
+      if (nextSession?.user) {
+        void syncNow(nextSession.user.id);
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [syncNow]);
+
+  const signIn = useCallback(async (email: string, password: string) => {
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    if (error) throw error;
+  }, []);
+
+  const signUp = useCallback(async (email: string, password: string) => {
+    const { error } = await supabase.auth.signUp({
+      email: email.trim(),
+      password,
+    });
+    if (error) throw error;
+  }, []);
+
+  const signOut = useCallback(async () => {
+    await supabase.auth.signOut();
+  }, []);
+
+  return {
+    session,
+    user,
+    loading,
+    syncing,
+    signIn,
+    signUp,
+    signOut,
+    syncNow: () => (user ? syncNow(user.id) : Promise.resolve()),
+  };
 }
