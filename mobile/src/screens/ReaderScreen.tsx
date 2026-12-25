@@ -344,6 +344,10 @@ export function ReaderScreen({
         <FlatList
           ref={flatListRef}
           data={pages}
+          initialNumToRender={4}
+          maxToRenderPerBatch={4}
+          windowSize={5}
+          removeClippedSubviews
           keyExtractor={(item) => String(item.index)}
           onScrollToIndexFailed={(info) => {
             setTimeout(() => {

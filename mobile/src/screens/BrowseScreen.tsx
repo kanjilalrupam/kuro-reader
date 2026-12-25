@@ -369,6 +369,10 @@ export function BrowseScreen({ onOpenManga }: Props) {
         <FlatList
           data={items}
           numColumns={3}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          removeClippedSubviews
           keyExtractor={(item) => `${item.sourceId}:${item.id}`}
           contentContainerStyle={styles.grid}
           refreshControl={

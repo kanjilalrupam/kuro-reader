@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import Link from "next/link";
 import type { MangaItem } from "@/lib/types";
 
@@ -9,7 +10,7 @@ interface MangaCardProps {
   subtitle?: string;
 }
 
-export function MangaCard({ manga, badge, subtitle }: MangaCardProps) {
+function MangaCardInner({ manga, badge, subtitle }: MangaCardProps) {
   const href = `/manga/${encodeURIComponent(manga.sourceId)}/${encodeURIComponent(
     manga.id
   )}`;
@@ -65,3 +66,4 @@ export function MangaCard({ manga, badge, subtitle }: MangaCardProps) {
     </Link>
   );
 }
+export const MangaCard = memo(MangaCardInner);

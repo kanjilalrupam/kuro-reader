@@ -179,6 +179,10 @@ export function HistoryScreen({ onOpenReader, onOpenManga }: Props) {
       ) : (
         <FlatList
           data={merged}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          removeClippedSubviews
           keyExtractor={(item) =>
             item.kind === "local"
               ? `local:${item.entry.id}`

@@ -73,6 +73,7 @@ export const ACTIVE_SOURCES_LIST: Array<{ id: string; name: string; kind: "Direc
 ];
 
 const browseCache = new Map<string, { at: number; data: BrowseResult }>();
+const browseInFlight = new Map<string, Promise<BrowseResult>>();
 const detailsCache = new Map<string, { at: number; data: MangaDetails }>();
 const BROWSE_TTL_MS = 2 * 60 * 1000;
 const DETAILS_TTL_MS = 3 * 60 * 1000;

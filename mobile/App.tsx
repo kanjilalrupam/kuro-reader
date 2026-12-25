@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { BackHandler, Linking, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Animated, BackHandler, Linking, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { BookMarked, Clock, Compass, Sparkles, User } from "lucide-react-native";
@@ -11,6 +11,7 @@ import { LibraryScreen } from "./src/screens/LibraryScreen";
 import { MangaDetailScreen } from "./src/screens/MangaDetailScreen";
 import { ReaderScreen } from "./src/screens/ReaderScreen";
 import { UpdatesScreen } from "./src/screens/UpdatesScreen";
+import { hydrateAniListCache } from "./src/sources/anilist";
 import { ThemeProvider, useTheme } from "./src/theme";
 import type { Chapter, MangaItem } from "./src/types";
 
@@ -19,6 +20,26 @@ type Tab = "library" | "browse" | "updates" | "history" | "account";
 function AppInner() {
   const { mode, colors } = useTheme();
   const [tab, setTab] = useState<Tab>("browse");
+  const [booting, setBooting] = useState(true);
+  const fadeAnim = React.useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      hydrateAniListCache(),
+      new Promise((r) => setTimeout(r, 650)),
+    ]).finally(() => {
+      if (!active) return;
+      Animated.timing(fadeAnim, {
+        toValue: 0,
+        duration: 240,
+        useNativeDriver: true,
+      }).start(() => {
+        if (active) setBooting(false);
+      });
+    });
+    return () => { active = false; };
+  }, [fadeAnim]);
   const [selectedManga, setSelectedManga] = useState<MangaItem | null>(null);
   const [readerState, setReaderState] = useState<{
     manga: MangaItem;
@@ -166,6 +187,14 @@ function AppInner() {
           </View>
         )}
       </SafeAreaView>
+      {booting && (
+        <Animated.View style={[StyleSheet.absoluteFill, styles.splashOverlay, { backgroundColor: colors.bg, opacity: fadeAnim }]}>
+          <View style={styles.splashLogo}><Text style={styles.splashK}>K</Text><View style={styles.splashDot} /></View>
+          <Text style={[styles.splashTitle, { color: colors.text }]}>KuroReader</Text>
+          <Text style={[styles.splashSub, { color: colors.textMuted }]}>Multi-Source Manga &amp; Manhwa</Text>
+          <ActivityIndicator size="small" color="#6366f1" style={{ marginTop: 18 }} />
+        </Animated.View>
+      )}
     </>
   );
 }
@@ -196,4 +225,33 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   tabLabel: { fontSize: 11, fontWeight: "600" },
+  splashOverlay: {
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 999,
+  },
+  splashLogo: {
+    width: 76,
+    height: 76,
+    borderRadius: 22,
+    backgroundColor: "#312e81",
+    borderWidth: 1,
+    borderColor: "rgba(165,180,252,0.35)",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 14,
+    position: "relative",
+  },
+  splashK: { color: "#ffffff", fontSize: 40, fontWeight: "800" },
+  splashDot: {
+    position: "absolute",
+    top: 14,
+    right: 14,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: "#818cf8",
+  },
+  splashTitle: { fontSize: 22, fontWeight: "800", letterSpacing: 0.3 },
+  splashSub: { fontSize: 12, marginTop: 4 },
 });

@@ -19,7 +19,7 @@ interface Props {
   subtitle?: string;
 }
 
-export function MangaCard({ manga, onPress, subtitle }: Props) {
+function MangaCardInner({ manga, onPress, subtitle }: Props) {
   const { colors } = useTheme();
   return (
     <TouchableOpacity
@@ -58,6 +58,8 @@ export function MangaCard({ manga, onPress, subtitle }: Props) {
     </TouchableOpacity>
   );
 }
+
+export const MangaCard = React.memo(MangaCardInner);
 
 const styles = StyleSheet.create({
   card: {
