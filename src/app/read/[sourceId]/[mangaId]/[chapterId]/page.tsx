@@ -44,7 +44,7 @@ function ReaderContent() {
   const primaryManga = searchParams.get("primaryManga") ?? mangaId;
 
   const { settings, updateSettings } = useReaderSettings();
-  const { recordProgress } = useHistory();
+  const { items: historyItems, recordProgress } = useHistory();
   const { markChapterRead } = useLibrary();
   const { enabledIds, hydrated } = useSourceConfig();
 
@@ -55,6 +55,15 @@ function ReaderContent() {
   const [error, setError] = useState<string | null>(null);
   const [hudVisible, setHudVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [resumeToast, setResumeToast] = useState<string | null>(null);
+  const historyRef = useRef(historyItems);
+  const latestPageRef = useRef(0);
+  useEffect(() => {
+    historyRef.current = historyItems;
+  }, [historyItems]);
+  useEffect(() => {
+    latestPageRef.current = currentPage;
+  }, [currentPage]);
 
   const sourcesQuery = hydrated ? enabledIds.join(",") : "";
   const currentKey = `${sourceId}:${mangaId}:${chapterId}:${primarySource}:${primaryManga}:${sourcesQuery}`;
@@ -90,9 +99,27 @@ function ReaderContent() {
       .then(([unifiedData, pageList]) => {
         if (!active) return;
         setError(null);
-        setCurrentPage(0);
         if (unifiedData) setUnified(unifiedData);
         setPages(pageList);
+        const saved = historyRef.current.find(
+          (h) => h.chapterId === chapterId && h.mangaId === primaryManga
+        );
+        if (saved && saved.page > 1 && pageList.length > 1) {
+          const resumeIdx =
+            saved.page < pageList.length ? saved.page : pageList.length - 1;
+          setCurrentPage(resumeIdx);
+          latestPageRef.current = resumeIdx;
+          const pct = Math.round(((resumeIdx + 1) / pageList.length) * 100);
+          setResumeToast(`Resumed at ${pct}% • Page ${resumeIdx + 1}/${pageList.length}`);
+          setTimeout(() => {
+            if (active) {
+              webtoonRefs.current[resumeIdx]?.scrollIntoView({ behavior: "instant" as ScrollBehavior });
+            }
+          }, 120);
+        } else {
+          setCurrentPage(0);
+          latestPageRef.current = 0;
+        }
       })
       .catch((err) => {
         if (active) {
@@ -184,32 +211,41 @@ function ReaderContent() {
     markChapterRead,
   ]);
 
-  useEffect(() => {
+  const flushProgress = useCallback(() => {
     if (!details || pages.length === 0) return;
     const chTitle = currentVariant?.title ?? "Chapter";
-    const timer = setTimeout(() => {
-      recordProgress({
-        sourceId: primarySource,
-        mangaId: primaryManga,
-        mangaTitle: details.title,
-        coverUrl: details.coverUrl,
-        chapterId,
-        chapterTitle: chTitle,
-        page: currentPage + 1,
-        totalPages: pages.length,
-      });
-    }, 1500);
+    recordProgress({
+      sourceId: primarySource,
+      mangaId: primaryManga,
+      mangaTitle: details.title,
+      coverUrl: details.coverUrl,
+      chapterId,
+      chapterTitle: chTitle,
+      page: latestPageRef.current + 1,
+      totalPages: pages.length,
+    });
+  }, [details, pages.length, primarySource, primaryManga, chapterId, currentVariant?.title, recordProgress]);
+
+  useEffect(() => {
+    if (!details || pages.length === 0) return;
+    const timer = setTimeout(flushProgress, 500);
     return () => clearTimeout(timer);
-  }, [
-    details,
-    pages.length,
-    currentPage,
-    primarySource,
-    primaryManga,
-    chapterId,
-    currentVariant?.title,
-    recordProgress,
-  ]);
+  }, [details, pages.length, currentPage, flushProgress]);
+
+  useEffect(() => {
+    const onHide = () => flushProgress();
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      flushProgress();
+    };
+  }, [flushProgress]);
+
+  useEffect(() => {
+    if (!resumeToast) return;
+    const t = setTimeout(() => setResumeToast(null), 2800);
+    return () => clearTimeout(t);
+  }, [resumeToast]);
 
   useEffect(() => {
     if (pages.length === 0) return;

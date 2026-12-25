@@ -80,9 +80,26 @@ export function HistoryScreen({ onOpenReader }: Props) {
                 <Text numberOfLines={1} style={styles.chTitle}>
                   {item.chapterTitle}
                 </Text>
-                <Text style={styles.progress}>
-                  Page {item.page} / {item.totalPages}
-                </Text>
+                <View style={{ gap: 4 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                    <Text style={styles.progress}>
+                      Page {item.page} / {item.totalPages}
+                    </Text>
+                    <Text style={styles.pctText}>
+                      {item.totalPages > 0 ? Math.round((item.page / item.totalPages) * 100) : 0}%
+                    </Text>
+                  </View>
+                  <View style={styles.barTrack}>
+                    <View
+                      style={[
+                        styles.barFill,
+                        {
+                          width: `${item.totalPages > 0 ? Math.min(100, Math.round((item.page / item.totalPages) * 100)) : 0}%`,
+                        },
+                      ]}
+                    />
+                  </View>
+                </View>
               </View>
               <View style={styles.playBtn}>
                 <Play size={15} color="#ffffff" />
@@ -137,6 +154,9 @@ const styles = StyleSheet.create({
   mangaTitle: { color: "#ffffff", fontSize: 14, fontWeight: "600" },
   chTitle: { color: "#a1a1aa", fontSize: 12 },
   progress: { color: "#71717a", fontSize: 11 },
+  pctText: { color: "#818cf8", fontSize: 11, fontWeight: "700" },
+  barTrack: { height: 3, borderRadius: 999, backgroundColor: "rgba(129,140,248,0.18)", overflow: "hidden" },
+  barFill: { height: 3, borderRadius: 999, backgroundColor: "#6366f1" },
   playBtn: {
     width: 34,
     height: 34,

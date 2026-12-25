@@ -1,9 +1,12 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   Dimensions,
   FlatList,
   Image,
+  Modal,
+  PanResponder,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -11,10 +14,13 @@ import {
 } from "react-native";
 import {
   ArrowLeft,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  List,
   Moon,
   Settings,
+  Sparkles,
   X,
 } from "lucide-react-native";
 import { getChapterPages, getMangaDetails } from "../sources/unified";
@@ -57,7 +63,7 @@ export function ReaderScreen({
   onChangeChapter,
 }: Props) {
   const { settings, updateSettings } = useReaderSettings();
-  const { recordProgress } = useHistory();
+  const { items: historyItems, recordProgress } = useHistory();
   const { markChapterRead } = useLibrary();
 
   const [chapters, setChapters] = useState<Chapter[]>(initialChapters ?? []);
@@ -67,13 +73,71 @@ export function ReaderScreen({
   const [error, setError] = useState<string | null>(null);
   const [hudVisible, setHudVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [chaptersOpen, setChaptersOpen] = useState(false);
   const [dimmer, setDimmer] = useState<0 | 0.25 | 0.45>(0);
+  const [resumeToast, setResumeToast] = useState<string | null>(null);
+
+  const flatListRef = useRef<FlatList<PageItem> | null>(null);
+  const scrubberWidthRef = useRef(SCREEN_W - 64);
+  const latestPageRef = useRef(0);
+  const pagesLenRef = useRef(0);
+  const historyRef = useRef(historyItems);
+  historyRef.current = historyItems;
+  latestPageRef.current = currentPage;
+  pagesLenRef.current = pages.length;
+
+  const flushProgress = useCallback(() => {
+    const total = pagesLenRef.current;
+    if (total === 0) return;
+    void recordProgress({
+      sourceId: manga.sourceId,
+      mangaId: manga.id,
+      mangaTitle: manga.title,
+      coverUrl: manga.coverUrl,
+      coverHeaders: manga.coverHeaders,
+      chapterId: chapter.id,
+      chapterTitle: chapter.title,
+      page: latestPageRef.current + 1,
+      totalPages: total,
+    });
+  }, [
+    manga.sourceId,
+    manga.id,
+    manga.title,
+    manga.coverUrl,
+    manga.coverHeaders,
+    chapter.id,
+    chapter.title,
+    recordProgress,
+  ]);
+
+  const jumpToPage = useCallback(
+    (index: number, animated = false) => {
+      if (pagesLenRef.current === 0) return;
+      const clamped = Math.max(0, Math.min(pagesLenRef.current - 1, index));
+      setCurrentPage(clamped);
+      latestPageRef.current = clamped;
+      if (settings.readingMode === "webtoon" && flatListRef.current) {
+        try {
+          flatListRef.current.scrollToIndex({
+            index: clamped,
+            animated,
+            viewPosition: 0,
+          });
+        } catch {
+          // handled by onScrollToIndexFailed
+        }
+      }
+    },
+    [settings.readingMode]
+  );
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError(null);
     setCurrentPage(0);
+    setResumeToast(null);
 
     Promise.all([
       initialChapters && initialChapters.length > 0
@@ -85,6 +149,33 @@ export function ReaderScreen({
         if (!active) return;
         setChapters(chList);
         setPages(pageList);
+        pagesLenRef.current = pageList.length;
+
+        // Restore saved progress (e.g. 40% -> resume at 41%)
+        const saved = historyRef.current.find(
+          (h) => h.chapterId === chapter.id && h.mangaId === manga.id
+        );
+        if (saved && saved.page > 1 && pageList.length > 1) {
+          const resumeIdx =
+            saved.page < pageList.length ? saved.page : pageList.length - 1;
+          setCurrentPage(resumeIdx);
+          latestPageRef.current = resumeIdx;
+          const pct = Math.round(((resumeIdx + 1) / pageList.length) * 100);
+          setResumeToast(`Resumed at ${pct}% • Page ${resumeIdx + 1}/${pageList.length}`);
+          setTimeout(() => {
+            if (active && flatListRef.current) {
+              try {
+                flatListRef.current.scrollToIndex({
+                  index: resumeIdx,
+                  animated: false,
+                  viewPosition: 0,
+                });
+              } catch {
+                // fallback handled by onScrollToIndexFailed
+              }
+            }
+          }, 120);
+        }
       })
       .catch((e) => {
         if (active) {
@@ -99,6 +190,12 @@ export function ReaderScreen({
       active = false;
     };
   }, [manga.sourceId, manga.id, chapter.id, initialChapters]);
+
+  useEffect(() => {
+    if (!resumeToast) return;
+    const t = setTimeout(() => setResumeToast(null), 2800);
+    return () => clearTimeout(t);
+  }, [resumeToast]);
 
   const ordered = useMemo(
     () =>
@@ -124,30 +221,46 @@ export function ReaderScreen({
     );
   }, [pages.length, manga.sourceId, manga.id, chapter.id, chapter.title, markChapterRead]);
 
+  // Debounced progress save while reading
   useEffect(() => {
     if (pages.length === 0) return;
-    const timer = setTimeout(() => {
-      void recordProgress({
-        sourceId: manga.sourceId,
-        mangaId: manga.id,
-        mangaTitle: manga.title,
-        coverUrl: manga.coverUrl,
-        coverHeaders: manga.coverHeaders,
-        chapterId: chapter.id,
-        chapterTitle: chapter.title,
-        page: currentPage + 1,
-        totalPages: pages.length,
-      });
-    }, 1500);
+    const timer = setTimeout(flushProgress, 500);
     return () => clearTimeout(timer);
-  }, [
-    pages.length,
-    currentPage,
-    manga,
-    chapter.id,
-    chapter.title,
-    recordProgress,
-  ]);
+  }, [pages.length, currentPage, flushProgress]);
+
+  // Flush immediately when app goes to background or component unmounts
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "background" || state === "inactive") {
+        flushProgress();
+      }
+    });
+    return () => {
+      sub.remove();
+      flushProgress();
+    };
+  }, [flushProgress]);
+
+  const scrubberResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: (evt) => {
+          const w = Math.max(1, scrubberWidthRef.current);
+          const ratio = Math.max(0, Math.min(1, evt.nativeEvent.locationX / w));
+          const target = Math.round(ratio * Math.max(0, pagesLenRef.current - 1));
+          jumpToPage(target, false);
+        },
+        onPanResponderMove: (evt) => {
+          const w = Math.max(1, scrubberWidthRef.current);
+          const ratio = Math.max(0, Math.min(1, evt.nativeEvent.locationX / w));
+          const target = Math.round(ratio * Math.max(0, pagesLenRef.current - 1));
+          jumpToPage(target, false);
+        },
+      }),
+    [jumpToPage]
+  );
 
   function handlePageTap(x: number) {
     if (settingsOpen) {
@@ -162,18 +275,30 @@ export function ReaderScreen({
     if (x < SCREEN_W * 0.33) {
       if (isRtl) {
         if (currentPage < pages.length - 1) setCurrentPage((p) => p + 1);
-        else if (nextCh) onChangeChapter(nextCh);
+        else if (nextCh) {
+          flushProgress();
+          onChangeChapter(nextCh);
+        }
       } else {
         if (currentPage > 0) setCurrentPage((p) => p - 1);
-        else if (prevCh) onChangeChapter(prevCh);
+        else if (prevCh) {
+          flushProgress();
+          onChangeChapter(prevCh);
+        }
       }
     } else if (x > SCREEN_W * 0.67) {
       if (isRtl) {
         if (currentPage > 0) setCurrentPage((p) => p - 1);
-        else if (prevCh) onChangeChapter(prevCh);
+        else if (prevCh) {
+          flushProgress();
+          onChangeChapter(prevCh);
+        }
       } else {
         if (currentPage < pages.length - 1) setCurrentPage((p) => p + 1);
-        else if (nextCh) onChangeChapter(nextCh);
+        else if (nextCh) {
+          flushProgress();
+          onChangeChapter(nextCh);
+        }
       }
     } else {
       setHudVisible((v) => !v);
@@ -181,30 +306,42 @@ export function ReaderScreen({
   }
 
   const progressPct =
-    pages.length > 0 ? ((currentPage + 1) / pages.length) * 100 : 0;
+    pages.length > 0 ? Math.round(((currentPage + 1) / pages.length) * 100) : 0;
 
   return (
     <View style={styles.container}>
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator size="large" color="#6366f1" />
+          <ActivityIndicator size="large" color="#818cf8" />
           <Text style={styles.loadingText}>Loading pages...</Text>
         </View>
       ) : error ? (
         <View style={styles.center}>
           <Text style={styles.errorText}>{error}</Text>
+          <TouchableOpacity onPress={onBack} style={styles.errorBackBtn}>
+            <Text style={styles.errorBackText}>Go Back</Text>
+          </TouchableOpacity>
         </View>
       ) : settings.readingMode === "webtoon" ? (
         <FlatList
+          ref={flatListRef}
           data={pages}
           keyExtractor={(item) => String(item.index)}
+          onScrollToIndexFailed={(info) => {
+            setTimeout(() => {
+              flatListRef.current?.scrollToOffset({
+                offset: info.averageItemLength * info.index,
+                animated: false,
+              });
+            }, 150);
+          }}
           onViewableItemsChanged={({ viewableItems }) => {
             const first = viewableItems[0];
             if (first && typeof first.index === "number") {
               setCurrentPage(first.index);
             }
           }}
-          viewabilityConfig={{ itemVisiblePercentThreshold: 40 }}
+          viewabilityConfig={{ itemVisiblePercentThreshold: 35 }}
           renderItem={({ item }) => (
             <TouchableOpacity
               activeOpacity={1}
@@ -218,11 +355,15 @@ export function ReaderScreen({
           )}
           ListFooterComponent={
             <View style={styles.endFooter}>
-              <Text style={styles.endLabel}>End of {chapter.title}</Text>
+              <Text style={styles.endBadge}>CHAPTER COMPLETE</Text>
+              <Text style={styles.endLabel}>{chapter.title}</Text>
               <View style={styles.endActions}>
                 {prevCh && (
                   <TouchableOpacity
-                    onPress={() => onChangeChapter(prevCh)}
+                    onPress={() => {
+                      flushProgress();
+                      onChangeChapter(prevCh);
+                    }}
                     style={styles.endPrevBtn}
                   >
                     <ChevronLeft size={16} color="#e4e4e7" />
@@ -231,7 +372,10 @@ export function ReaderScreen({
                 )}
                 {nextCh && (
                   <TouchableOpacity
-                    onPress={() => onChangeChapter(nextCh)}
+                    onPress={() => {
+                      flushProgress();
+                      onChangeChapter(nextCh);
+                    }}
                     style={styles.endNextBtn}
                   >
                     <Text style={styles.endBtnText}>Next Chapter</Text>
@@ -272,139 +416,300 @@ export function ReaderScreen({
         />
       )}
 
-      {/* Floating Page Pill when HUD is hidden */}
+      {/* Auto-Resume Toast */}
+      {resumeToast && (
+        <View pointerEvents="none" style={styles.resumeToast}>
+          <Sparkles size={13} color="#a5b4fc" />
+          <Text style={styles.resumeToastText}>{resumeToast}</Text>
+        </View>
+      )}
+
+      {/* Floating Compact Progress Pill when HUD is hidden */}
       {!hudVisible && settings.showPageNumber && pages.length > 0 && (
         <View pointerEvents="none" style={styles.floatingPill}>
+          <Text style={styles.floatingPillPct}>{progressPct}%</Text>
           <Text style={styles.floatingPillText}>
             {currentPage + 1} / {pages.length}
           </Text>
         </View>
       )}
 
+      {/* Modern Floating Top Bar */}
       {hudVisible && (
         <View style={styles.topHud}>
-          <TouchableOpacity onPress={onBack} style={styles.hudBtn}>
-            <ArrowLeft size={20} color="#ffffff" />
+          <TouchableOpacity
+            onPress={() => {
+              flushProgress();
+              onBack();
+            }}
+            style={styles.hudIconBtn}
+          >
+            <ArrowLeft size={19} color="#ffffff" />
           </TouchableOpacity>
-          <View style={styles.hudTitleWrap}>
+
+          <TouchableOpacity
+            onPress={() => setChaptersOpen(true)}
+            style={styles.hudCenterPill}
+          >
             <Text numberOfLines={1} style={styles.hudTitle}>
               {manga.title}
             </Text>
-            <Text numberOfLines={1} style={styles.hudSub}>
-              {chapter.title}
-            </Text>
-          </View>
+            <View style={styles.hudSubRow}>
+              <Text numberOfLines={1} style={styles.hudSub}>
+                {chapter.title}
+              </Text>
+              <ChevronDown size={13} color="#a5b4fc" />
+            </View>
+          </TouchableOpacity>
+
           <TouchableOpacity
-            onPress={() => setSettingsOpen((v) => !v)}
-            style={styles.hudBtn}
+            onPress={() => setSettingsOpen(true)}
+            style={styles.hudIconBtn}
           >
-            <Settings size={19} color="#ffffff" />
+            <Settings size={18} color="#ffffff" />
           </TouchableOpacity>
         </View>
       )}
 
-      {settingsOpen && (
-        <View style={styles.settingsBox}>
-          <View style={styles.settingsHeader}>
-            <Text style={styles.settingsTitle}>Reader Settings</Text>
-            <TouchableOpacity onPress={() => setSettingsOpen(false)}>
-              <X size={16} color="#a1a1aa" />
-            </TouchableOpacity>
-          </View>
-
-          <Text style={styles.settingsLabel}>Reading Mode</Text>
-          <View style={styles.modeRow}>
-            {(
-              [
-                ["webtoon", "Webtoon"],
-                ["single-rtl", "Manga (RTL)"],
-                ["single-ltr", "Single (LTR)"],
-              ] as Array<[ReadingMode, string]>
-            ).map(([k, label]) => (
-              <TouchableOpacity
-                key={k}
-                onPress={() => void updateSettings({ readingMode: k })}
-                style={[
-                  styles.modeChip,
-                  settings.readingMode === k && styles.modeChipActive,
-                ]}
-              >
-                <Text style={styles.modeChipText}>{label}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          <Text style={styles.settingsLabel}>Night Dimmer</Text>
-          <View style={styles.modeRow}>
-            {(
-              [
-                [0, "Off"],
-                [0.25, "25%"],
-                [0.45, "45%"],
-              ] as Array<[0 | 0.25 | 0.45, string]>
-            ).map(([val, label]) => (
-              <TouchableOpacity
-                key={label}
-                onPress={() => setDimmer(val)}
-                style={[
-                  styles.modeChip,
-                  dimmer === val && styles.modeChipActive,
-                ]}
-              >
-                <Moon size={11} color="#e4e4e7" />
-                <Text style={styles.modeChipText}>{label}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          <TouchableOpacity
-            onPress={() =>
-              void updateSettings({ showPageNumber: !settings.showPageNumber })
-            }
-            style={styles.toggleRow}
-          >
-            <Text style={styles.settingsLabel}>Show Floating Page Pill</Text>
-            <Text style={styles.toggleVal}>
-              {settings.showPageNumber ? "On" : "Off"}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
+      {/* Modern Floating Bottom Dock with Interactive Scrubber */}
       {hudVisible && (
         <View style={styles.bottomHud}>
-          <View style={styles.progressTrack}>
-            <View
-              style={[styles.progressFill, { width: `${progressPct}%` }]}
-            />
+          <View style={styles.progressHeader}>
+            <View style={styles.pctBadge}>
+              <Text style={styles.pctBadgeText}>{progressPct}%</Text>
+            </View>
+            <Text style={styles.pageText}>
+              {pages.length > 0
+                ? `Page ${currentPage + 1} of ${pages.length}`
+                : "0 / 0"}
+            </Text>
+            <Text style={styles.modeMiniTag}>
+              {settings.readingMode === "webtoon"
+                ? "Webtoon"
+                : settings.readingMode === "single-rtl"
+                ? "RTL"
+                : "LTR"}
+            </Text>
           </View>
+
+          <View
+            style={styles.scrubberHitArea}
+            onLayout={(e) => {
+              scrubberWidthRef.current = e.nativeEvent.layout.width;
+            }}
+            {...scrubberResponder.panHandlers}
+          >
+            <View style={styles.scrubberTrack}>
+              <View
+                style={[styles.scrubberFill, { width: `${progressPct}%` }]}
+              />
+              <View
+                style={[
+                  styles.scrubberThumb,
+                  { left: `${Math.max(0, Math.min(96, progressPct - 2))}%` },
+                ]}
+              />
+            </View>
+          </View>
+
           <View style={styles.bottomRow}>
             <TouchableOpacity
               disabled={!prevCh}
-              onPress={() => prevCh && onChangeChapter(prevCh)}
+              onPress={() => {
+                if (prevCh) {
+                  flushProgress();
+                  onChangeChapter(prevCh);
+                }
+              }}
               style={[styles.chNavBtn, !prevCh && styles.disabled]}
             >
-              <ChevronLeft size={18} color="#ffffff" />
+              <ChevronLeft size={17} color="#ffffff" />
               <Text style={styles.chNavText}>Prev</Text>
             </TouchableOpacity>
 
-            <Text style={styles.pageText}>
-              {pages.length > 0
-                ? `${currentPage + 1} / ${pages.length}`
-                : "0 / 0"}
-            </Text>
+            <TouchableOpacity
+              onPress={() => setChaptersOpen(true)}
+              style={styles.chListBtn}
+            >
+              <List size={15} color="#c7d2fe" />
+              <Text style={styles.chListText}>Chapters</Text>
+            </TouchableOpacity>
 
             <TouchableOpacity
               disabled={!nextCh}
-              onPress={() => nextCh && onChangeChapter(nextCh)}
+              onPress={() => {
+                if (nextCh) {
+                  flushProgress();
+                  onChangeChapter(nextCh);
+                }
+              }}
               style={[styles.chNavBtnPrimary, !nextCh && styles.disabled]}
             >
               <Text style={styles.chNavText}>Next</Text>
-              <ChevronRight size={18} color="#ffffff" />
+              <ChevronRight size={17} color="#ffffff" />
             </TouchableOpacity>
           </View>
         </View>
       )}
+
+      {/* Bottom Sheet: Reader Settings */}
+      <Modal
+        visible={settingsOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSettingsOpen(false)}
+      >
+        <TouchableOpacity
+          activeOpacity={1}
+          onPress={() => setSettingsOpen(false)}
+          style={styles.sheetBackdrop}
+        >
+          <TouchableOpacity
+            activeOpacity={1}
+            style={styles.settingsSheet}
+          >
+            <View style={styles.sheetHandle} />
+            <View style={styles.settingsHeader}>
+              <Text style={styles.settingsTitle}>Reader Settings</Text>
+              <TouchableOpacity onPress={() => setSettingsOpen(false)}>
+                <X size={18} color="#a1a1aa" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.settingsLabel}>Reading Mode</Text>
+            <View style={styles.modeRow}>
+              {(
+                [
+                  ["webtoon", "Webtoon"],
+                  ["single-rtl", "Manga (RTL)"],
+                  ["single-ltr", "Single (LTR)"],
+                ] as Array<[ReadingMode, string]>
+              ).map(([k, label]) => (
+                <TouchableOpacity
+                  key={k}
+                  onPress={() => void updateSettings({ readingMode: k })}
+                  style={[
+                    styles.modeChip,
+                    settings.readingMode === k && styles.modeChipActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.modeChipText,
+                      settings.readingMode === k && styles.modeChipTextActive,
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.settingsLabel}>Night Dimmer</Text>
+            <View style={styles.modeRow}>
+              {(
+                [
+                  [0, "Off"],
+                  [0.25, "25%"],
+                  [0.45, "45%"],
+                ] as Array<[0 | 0.25 | 0.45, string]>
+              ).map(([val, label]) => (
+                <TouchableOpacity
+                  key={label}
+                  onPress={() => setDimmer(val)}
+                  style={[
+                    styles.modeChip,
+                    dimmer === val && styles.modeChipActive,
+                  ]}
+                >
+                  <Moon size={12} color="#e4e4e7" />
+                  <Text
+                    style={[
+                      styles.modeChipText,
+                      dimmer === val && styles.modeChipTextActive,
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <TouchableOpacity
+              onPress={() =>
+                void updateSettings({ showPageNumber: !settings.showPageNumber })
+              }
+              style={styles.toggleRow}
+            >
+              <Text style={styles.settingsLabel}>Show Floating Progress Pill</Text>
+              <View
+                style={[
+                  styles.pillSwitch,
+                  settings.showPageNumber && styles.pillSwitchOn,
+                ]}
+              >
+                <Text style={styles.toggleVal}>
+                  {settings.showPageNumber ? "ON" : "OFF"}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Bottom Sheet: Quick Chapter Picker */}
+      <Modal
+        visible={chaptersOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setChaptersOpen(false)}
+      >
+        <TouchableOpacity
+          activeOpacity={1}
+          onPress={() => setChaptersOpen(false)}
+          style={styles.sheetBackdrop}
+        >
+          <TouchableOpacity activeOpacity={1} style={styles.chaptersSheet}>
+            <View style={styles.sheetHandle} />
+            <View style={styles.settingsHeader}>
+              <Text style={styles.settingsTitle}>
+                Chapters ({ordered.length})
+              </Text>
+              <TouchableOpacity onPress={() => setChaptersOpen(false)}>
+                <X size={18} color="#a1a1aa" />
+              </TouchableOpacity>
+            </View>
+            <FlatList
+              data={ordered}
+              keyExtractor={(c) => c.id}
+              style={{ maxHeight: SCREEN_H * 0.52 }}
+              renderItem={({ item }) => {
+                const isCur = item.id === chapter.id;
+                return (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setChaptersOpen(false);
+                      if (!isCur) {
+                        flushProgress();
+                        onChangeChapter(item);
+                      }
+                    }}
+                    style={[styles.chRow, isCur && styles.chRowActive]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.chRowTitle, isCur && styles.chRowTitleActive]}
+                    >
+                      {item.title}
+                    </Text>
+                    {isCur && <Text style={styles.chNowBadge}>Reading</Text>}
+                  </TouchableOpacity>
+                );
+              }}
+            />
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
     </View>
   );
 }
@@ -415,157 +720,303 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    gap: 10,
+    gap: 12,
     padding: 24,
   },
   loadingText: { color: "#a1a1aa", fontSize: 13 },
-  errorText: { color: "#fca5a5", fontSize: 13, textAlign: "center" },
-  singleWrap: { flex: 1, alignItems: "center", justifyContent: "center" },
-  singleImg: { width: SCREEN_W, height: SCREEN_H },
-  endFooter: {
-    paddingVertical: 36,
-    paddingHorizontal: 20,
-    alignItems: "center",
-    gap: 14,
-  },
-  endLabel: { color: "#a1a1aa", fontSize: 13, fontWeight: "600" },
-  endActions: { flexDirection: "row", gap: 12 },
-  endPrevBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: "#18181b",
-    borderWidth: 1,
-    borderColor: "#27272a",
+  errorText: { color: "#fca5a5", fontSize: 14, textAlign: "center" },
+  errorBackBtn: {
     paddingHorizontal: 16,
-    paddingVertical: 11,
-    borderRadius: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: "#27272a",
   },
-  endNextBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: "#4f46e5",
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-    borderRadius: 12,
-  },
-  endBtnText: { color: "#ffffff", fontSize: 13, fontWeight: "700" },
-  floatingPill: {
-    position: "absolute",
-    bottom: 16,
-    alignSelf: "center",
-    backgroundColor: "rgba(9,9,11,0.8)",
-    borderWidth: 1,
-    borderColor: "#27272a",
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  floatingPillText: { color: "#e4e4e7", fontSize: 11, fontWeight: "600" },
+  errorBackText: { color: "#ffffff", fontSize: 13, fontWeight: "600" },
+  singleWrap: { flex: 1, justifyContent: "center", alignItems: "center" },
+  singleImg: { width: SCREEN_W, height: SCREEN_H },
   topHud: {
     position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 56,
-    backgroundColor: "rgba(9,9,11,0.92)",
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 12,
-    gap: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: "#27272a",
-  },
-  hudBtn: { padding: 8, borderRadius: 10, backgroundColor: "#18181b" },
-  hudTitleWrap: { flex: 1 },
-  hudTitle: { color: "#ffffff", fontSize: 14, fontWeight: "700" },
-  hudSub: { color: "#a1a1aa", fontSize: 11 },
-  settingsBox: {
-    position: "absolute",
-    top: 64,
+    top: 12,
+    left: 12,
     right: 12,
-    width: 260,
-    backgroundColor: "#18181b",
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "#27272a",
-    padding: 14,
-    gap: 10,
-  },
-  settingsHeader: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: "rgba(14,14,18,0.88)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.1)",
   },
-  settingsTitle: { color: "#ffffff", fontSize: 14, fontWeight: "700" },
-  settingsLabel: { color: "#a1a1aa", fontSize: 11, fontWeight: "600" },
-  modeRow: { flexDirection: "row", gap: 6 },
-  modeChip: {
-    flex: 1,
-    flexDirection: "row",
+  hudIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: "rgba(255,255,255,0.08)",
     alignItems: "center",
     justifyContent: "center",
-    gap: 4,
-    paddingVertical: 7,
-    borderRadius: 8,
-    backgroundColor: "#09090b",
-    borderWidth: 1,
-    borderColor: "#27272a",
   },
-  modeChipActive: { backgroundColor: "#4f46e5", borderColor: "#6366f1" },
-  modeChipText: { color: "#ffffff", fontSize: 11, fontWeight: "600" },
-  toggleRow: {
+  hudCenterPill: { flex: 1, alignItems: "center", gap: 1 },
+  hudTitle: { color: "#ffffff", fontSize: 13, fontWeight: "700" },
+  hudSubRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+  hudSub: { color: "#a5b4fc", fontSize: 11, fontWeight: "600" },
+  resumeToast: {
+    position: "absolute",
+    top: 78,
+    alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    paddingTop: 4,
+    gap: 6,
+    backgroundColor: "rgba(15,15,24,0.92)",
+    borderWidth: 1,
+    borderColor: "rgba(99,102,241,0.5)",
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
   },
-  toggleVal: { color: "#818cf8", fontSize: 12, fontWeight: "700" },
+  resumeToastText: { color: "#e0e7ff", fontSize: 11, fontWeight: "700" },
   bottomHud: {
     position: "absolute",
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: "rgba(9,9,11,0.92)",
-    borderTopWidth: 1,
-    borderTopColor: "#27272a",
+    bottom: 14,
+    left: 12,
+    right: 12,
+    borderRadius: 20,
+    backgroundColor: "rgba(14,14,18,0.9)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.1)",
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 12,
+    gap: 10,
   },
-  progressTrack: {
-    height: 3,
-    backgroundColor: "#27272a",
-    width: "100%",
-  },
-  progressFill: {
-    height: 3,
-    backgroundColor: "#6366f1",
-  },
-  bottomRow: {
-    height: 56,
+  progressHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 14,
+  },
+  pctBadge: {
+    backgroundColor: "rgba(99,102,241,0.22)",
+    borderWidth: 1,
+    borderColor: "rgba(99,102,241,0.45)",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  pctBadgeText: { color: "#c7d2fe", fontSize: 11, fontWeight: "800" },
+  pageText: { color: "#e4e4e7", fontSize: 12, fontWeight: "600" },
+  modeMiniTag: {
+    color: "#a1a1aa",
+    fontSize: 11,
+    fontWeight: "600",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+    backgroundColor: "rgba(255,255,255,0.06)",
+  },
+  scrubberHitArea: {
+    height: 24,
+    justifyContent: "center",
+  },
+  scrubberTrack: {
+    height: 5,
+    backgroundColor: "rgba(255,255,255,0.14)",
+    borderRadius: 999,
+    position: "relative",
+    justifyContent: "center",
+  },
+  scrubberFill: {
+    height: 5,
+    backgroundColor: "#6366f1",
+    borderRadius: 999,
+  },
+  scrubberThumb: {
+    position: "absolute",
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: "#ffffff",
+    borderWidth: 2.5,
+    borderColor: "#6366f1",
+  },
+  bottomRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
   },
   chNavBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    backgroundColor: "#18181b",
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: "rgba(255,255,255,0.08)",
   },
   chNavBtnPrimary: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 12,
     backgroundColor: "#4f46e5",
+  },
+  chListBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: "rgba(99,102,241,0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(99,102,241,0.3)",
+  },
+  chListText: { color: "#e0e7ff", fontSize: 12, fontWeight: "700" },
+  chNavText: { color: "#ffffff", fontSize: 13, fontWeight: "700" },
+  disabled: { opacity: 0.35 },
+  floatingPill: {
+    position: "absolute",
+    bottom: 18,
+    right: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(12,12,16,0.82)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  floatingPillPct: { color: "#818cf8", fontSize: 11, fontWeight: "800" },
+  floatingPillText: { color: "#e4e4e7", fontSize: 11, fontWeight: "600" },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.55)",
+    justifyContent: "flex-end",
+  },
+  settingsSheet: {
+    backgroundColor: "#141418",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    borderColor: "rgba(255,255,255,0.12)",
+    padding: 18,
+    paddingBottom: 28,
+    gap: 12,
+  },
+  chaptersSheet: {
+    backgroundColor: "#141418",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    borderColor: "rgba(255,255,255,0.12)",
+    padding: 18,
+    paddingBottom: 26,
+    gap: 10,
+  },
+  sheetHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "#3f3f46",
+    alignSelf: "center",
+    marginBottom: 4,
+  },
+  settingsHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  settingsTitle: { color: "#ffffff", fontSize: 16, fontWeight: "700" },
+  settingsLabel: { color: "#a1a1aa", fontSize: 12, fontWeight: "600" },
+  modeRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  modeChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 10,
+    backgroundColor: "#202026",
+    borderWidth: 1,
+    borderColor: "#2e2e38",
   },
-  chNavText: { color: "#ffffff", fontSize: 12, fontWeight: "600" },
-  disabled: { opacity: 0.35 },
-  pageText: { color: "#d4d4d8", fontSize: 13, fontWeight: "600" },
+  modeChipActive: { backgroundColor: "#4f46e5", borderColor: "#6366f1" },
+  modeChipText: { color: "#a1a1aa", fontSize: 12, fontWeight: "600" },
+  modeChipTextActive: { color: "#ffffff" },
+  toggleRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingTop: 6,
+  },
+  pillSwitch: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: "#27272a",
+  },
+  pillSwitchOn: { backgroundColor: "#4f46e5" },
+  toggleVal: { color: "#ffffff", fontSize: 11, fontWeight: "700" },
+  chRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    marginBottom: 4,
+  },
+  chRowActive: {
+    backgroundColor: "rgba(99,102,241,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(99,102,241,0.35)",
+  },
+  chRowTitle: { color: "#d4d4d8", fontSize: 13, fontWeight: "500", flex: 1 },
+  chRowTitleActive: { color: "#ffffff", fontWeight: "700" },
+  chNowBadge: {
+    color: "#818cf8",
+    fontSize: 11,
+    fontWeight: "700",
+    marginLeft: 8,
+  },
+  endFooter: {
+    padding: 28,
+    alignItems: "center",
+    gap: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#18181b",
+    backgroundColor: "#09090b",
+  },
+  endBadge: {
+    color: "#818cf8",
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1,
+  },
+  endLabel: { color: "#ffffff", fontSize: 15, fontWeight: "700" },
+  endActions: { flexDirection: "row", gap: 10 },
+  endPrevBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#27272a",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  endNextBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#4f46e5",
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  endBtnText: { color: "#ffffff", fontSize: 13, fontWeight: "600" },
 });
