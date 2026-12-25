@@ -4,6 +4,8 @@ import {
   FlatList,
   Image,
   Modal,
+  RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -13,7 +15,6 @@ import {
   ArrowLeft,
   ArrowUpDown,
   Bookmark,
-  BookmarkCheck,
   BookOpen,
   Check,
   Globe,
@@ -23,7 +24,20 @@ import {
 import { WebView } from "react-native-webview";
 import { getMangaDetails } from "../sources/unified";
 import { mangaKey, useLibrary } from "../storage/store";
-import type { Chapter, MangaDetails, MangaItem } from "../types";
+import type {
+  Chapter,
+  LibraryCategory,
+  MangaDetails,
+  MangaItem,
+} from "../types";
+
+const CATEGORIES: LibraryCategory[] = [
+  "Reading",
+  "Plan to Read",
+  "Completed",
+  "On Hold",
+  "Dropped",
+];
 
 interface Props {
   manga: MangaItem;
@@ -42,12 +56,15 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
 
   const [details, setDetails] = useState<MangaDetails | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sortDesc, setSortDesc] = useState(true);
+  const [expandedDesc, setExpandedDesc] = useState(false);
   const [webViewOpen, setWebViewOpen] = useState(false);
 
-  const load = async () => {
-    setLoading(true);
+  const load = async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
     setError(null);
     try {
       const d = await getMangaDetails(manga.sourceId, manga.id);
@@ -56,6 +73,7 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
       setError(e instanceof Error ? e.message : "Failed to load series");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -139,89 +157,163 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
           data={sortedChapters}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void load(true)}
+              tintColor="#818cf8"
+              colors={["#6366f1"]}
+            />
+          }
           ListHeaderComponent={
-            <View style={styles.hero}>
-              <View style={styles.heroRow}>
+            <View style={styles.heroWrap}>
+              {details.coverUrl ? (
                 <Image
                   source={{
                     uri: details.coverUrl,
                     headers: details.coverHeaders,
                   }}
-                  style={styles.cover}
+                  style={styles.backdrop}
+                  blurRadius={18}
                 />
-                <View style={styles.heroMeta}>
-                  <Text style={styles.title}>{details.title}</Text>
-                  {details.author && (
-                    <Text style={styles.author}>{details.author}</Text>
-                  )}
-                  <View style={styles.badges}>
-                    {details.isWebtoon && (
-                      <View style={styles.webtoonBadge}>
-                        <Text style={styles.badgeText}>WEBTOON</Text>
-                      </View>
+              ) : null}
+              <View style={styles.backdropOverlay} />
+
+              <View style={styles.hero}>
+                <View style={styles.heroRow}>
+                  <Image
+                    source={{
+                      uri: details.coverUrl,
+                      headers: details.coverHeaders,
+                    }}
+                    style={styles.cover}
+                  />
+                  <View style={styles.heroMeta}>
+                    <Text style={styles.title}>{details.title}</Text>
+                    {details.author && (
+                      <Text style={styles.author}>{details.author}</Text>
                     )}
-                    {details.status && (
-                      <View style={styles.statusBadge}>
-                        <Text style={styles.statusText}>{details.status}</Text>
-                      </View>
-                    )}
+                    <View style={styles.badges}>
+                      {details.isWebtoon && (
+                        <View style={styles.webtoonBadge}>
+                          <Text style={styles.badgeText}>WEBTOON</Text>
+                        </View>
+                      )}
+                      {details.status && (
+                        <View style={styles.statusBadge}>
+                          <Text style={styles.statusText}>{details.status}</Text>
+                        </View>
+                      )}
+                    </View>
                   </View>
                 </View>
-              </View>
 
-              <Text numberOfLines={4} style={styles.desc}>
-                {details.description}
-              </Text>
-
-              <View style={styles.actions}>
-                {resumeChapter && (
-                  <TouchableOpacity
-                    onPress={() =>
-                      onOpenReader(details, resumeChapter, details.chapters)
-                    }
-                    style={styles.readBtn}
+                {details.tags && details.tags.length > 0 && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.tagRow}
                   >
-                    <BookOpen size={17} color="#ffffff" />
-                    <Text style={styles.readBtnText}>
-                      {libraryEntry?.lastReadChapterId
-                        ? "Continue Reading"
-                        : "Start Reading"}
-                    </Text>
-                  </TouchableOpacity>
+                    {details.tags.map((tag) => (
+                      <View key={tag} style={styles.tagChip}>
+                        <Text style={styles.tagText}>{tag}</Text>
+                      </View>
+                    ))}
+                  </ScrollView>
                 )}
 
-                {libraryEntry ? (
-                  <TouchableOpacity
-                    onPress={() => removeManga(manga.sourceId, manga.id)}
-                    style={styles.libSavedBtn}
-                  >
-                    <BookmarkCheck size={17} color="#34d399" />
-                    <Trash2 size={15} color="#a1a1aa" />
-                  </TouchableOpacity>
-                ) : (
-                  <TouchableOpacity
-                    onPress={() => addOrUpdateManga(details, "Reading")}
-                    style={styles.libBtn}
-                  >
-                    <Bookmark size={17} color="#818cf8" />
-                    <Text style={styles.libBtnText}>Add</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-
-              <View style={styles.chHeader}>
-                <Text style={styles.chCount}>
-                  Chapters ({sortedChapters.length})
-                </Text>
                 <TouchableOpacity
-                  onPress={() => setSortDesc((v) => !v)}
-                  style={styles.sortBtn}
+                  activeOpacity={0.8}
+                  onPress={() => setExpandedDesc((v) => !v)}
                 >
-                  <ArrowUpDown size={14} color="#e4e4e7" />
-                  <Text style={styles.sortText}>
-                    {sortDesc ? "Newest" : "Oldest"}
+                  <Text
+                    numberOfLines={expandedDesc ? undefined : 3}
+                    style={styles.desc}
+                  >
+                    {details.description}
+                  </Text>
+                  <Text style={styles.expandHint}>
+                    {expandedDesc ? "Show less" : "Read more"}
                   </Text>
                 </TouchableOpacity>
+
+                <View style={styles.actions}>
+                  {resumeChapter && (
+                    <TouchableOpacity
+                      onPress={() =>
+                        onOpenReader(details, resumeChapter, details.chapters)
+                      }
+                      style={styles.readBtn}
+                    >
+                      <BookOpen size={17} color="#ffffff" />
+                      <Text style={styles.readBtnText}>
+                        {libraryEntry?.lastReadChapterId
+                          ? "Continue Reading"
+                          : "Start Reading"}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+
+                  {libraryEntry ? (
+                    <TouchableOpacity
+                      onPress={() => removeManga(manga.sourceId, manga.id)}
+                      style={styles.removeBtn}
+                    >
+                      <Trash2 size={16} color="#fca5a5" />
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      onPress={() => addOrUpdateManga(details, "Reading")}
+                      style={styles.libBtn}
+                    >
+                      <Bookmark size={17} color="#818cf8" />
+                      <Text style={styles.libBtnText}>Save</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                {libraryEntry && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.catRow}
+                  >
+                    {CATEGORIES.map((c) => {
+                      const active = libraryEntry.category === c;
+                      return (
+                        <TouchableOpacity
+                          key={c}
+                          onPress={() => addOrUpdateManga(details, c)}
+                          style={[styles.catPill, active && styles.catPillActive]}
+                        >
+                          <Text
+                            style={[
+                              styles.catText,
+                              active && styles.catTextActive,
+                            ]}
+                          >
+                            {c}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                )}
+
+                <View style={styles.chHeader}>
+                  <Text style={styles.chCount}>
+                    Chapters ({sortedChapters.length})
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => setSortDesc((v) => !v)}
+                    style={styles.sortBtn}
+                  >
+                    <ArrowUpDown size={14} color="#e4e4e7" />
+                    <Text style={styles.sortText}>
+                      {sortDesc ? "Newest" : "Oldest"}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             </View>
           }
@@ -283,7 +375,9 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
             </TouchableOpacity>
           </View>
           <WebView
-            source={{ uri: details?.webUrl || manga.webUrl || "https://mangadex.org" }}
+            source={{
+              uri: details?.webUrl || manga.webUrl || "https://mangadex.org",
+            }}
             sharedCookiesEnabled
             thirdPartyCookiesEnabled
           />
@@ -306,7 +400,13 @@ const styles = StyleSheet.create({
   },
   iconBtn: { padding: 8, borderRadius: 10, backgroundColor: "#18181b" },
   topTitle: { flex: 1, color: "#ffffff", fontSize: 16, fontWeight: "700" },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 12 },
+  center: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+    gap: 12,
+  },
   loadingText: { color: "#a1a1aa", fontSize: 13 },
   errorText: { color: "#fca5a5", fontSize: 13, textAlign: "center" },
   errorActions: { flexDirection: "row", gap: 10 },
@@ -327,13 +427,37 @@ const styles = StyleSheet.create({
   },
   retryText: { color: "#ffffff", fontSize: 13, fontWeight: "600" },
   listContent: { paddingBottom: 32 },
+  heroWrap: { position: "relative", overflow: "hidden" },
+  backdrop: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 230,
+    opacity: 0.28,
+  },
+  backdropOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 230,
+    backgroundColor: "rgba(9,9,11,0.55)",
+  },
   hero: { padding: 14, gap: 12 },
   heroRow: { flexDirection: "row", gap: 14 },
-  cover: { width: 110, height: 156, borderRadius: 12, backgroundColor: "#18181b" },
-  heroMeta: { flex: 1, gap: 6 },
-  title: { color: "#ffffff", fontSize: 18, fontWeight: "700" },
+  cover: {
+    width: 112,
+    height: 158,
+    borderRadius: 12,
+    backgroundColor: "#18181b",
+    borderWidth: 1,
+    borderColor: "#3f3f46",
+  },
+  heroMeta: { flex: 1, gap: 6, justifyContent: "center" },
+  title: { color: "#ffffff", fontSize: 18, fontWeight: "700", lineHeight: 23 },
   author: { color: "#a1a1aa", fontSize: 13 },
-  badges: { flexDirection: "row", gap: 6, marginTop: 4 },
+  badges: { flexDirection: "row", gap: 6, marginTop: 2 },
   webtoonBadge: {
     backgroundColor: "#7c3aed",
     paddingHorizontal: 8,
@@ -342,15 +466,36 @@ const styles = StyleSheet.create({
   },
   badgeText: { color: "#ffffff", fontSize: 10, fontWeight: "700" },
   statusBadge: {
-    backgroundColor: "rgba(16,185,129,0.15)",
+    backgroundColor: "rgba(16,185,129,0.18)",
     borderWidth: 1,
-    borderColor: "rgba(16,185,129,0.3)",
+    borderColor: "rgba(16,185,129,0.35)",
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
-  statusText: { color: "#6ee7b7", fontSize: 10, fontWeight: "600", textTransform: "capitalize" },
+  statusText: {
+    color: "#6ee7b7",
+    fontSize: 10,
+    fontWeight: "600",
+    textTransform: "capitalize",
+  },
+  tagRow: { gap: 6, paddingVertical: 2 },
+  tagChip: {
+    backgroundColor: "#18181b",
+    borderWidth: 1,
+    borderColor: "#27272a",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  tagText: { color: "#d4d4d8", fontSize: 11, fontWeight: "500" },
   desc: { color: "#d4d4d8", fontSize: 13, lineHeight: 19 },
+  expandHint: {
+    color: "#818cf8",
+    fontSize: 12,
+    fontWeight: "600",
+    marginTop: 4,
+  },
   actions: { flexDirection: "row", gap: 10 },
   readBtn: {
     flex: 1,
@@ -370,25 +515,38 @@ const styles = StyleSheet.create({
     backgroundColor: "#18181b",
     borderWidth: 1,
     borderColor: "#3f3f46",
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
     borderRadius: 12,
   },
   libBtnText: { color: "#e4e4e7", fontSize: 13, fontWeight: "600" },
-  libSavedBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: "#18181b",
+  removeBtn: {
+    backgroundColor: "rgba(239,68,68,0.12)",
     borderWidth: 1,
-    borderColor: "rgba(52,211,153,0.4)",
+    borderColor: "rgba(239,68,68,0.3)",
     paddingHorizontal: 14,
+    justifyContent: "center",
     borderRadius: 12,
   },
+  catRow: { gap: 6 },
+  catPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "#18181b",
+    borderWidth: 1,
+    borderColor: "#27272a",
+  },
+  catPillActive: {
+    backgroundColor: "rgba(79,70,229,0.22)",
+    borderColor: "#6366f1",
+  },
+  catText: { color: "#a1a1aa", fontSize: 11, fontWeight: "600" },
+  catTextActive: { color: "#c7d2fe" },
   chHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: 8,
+    marginTop: 4,
     paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: "#27272a",
