@@ -20,7 +20,8 @@ import {
   validateEmail,
   validateUsername,
 } from "@/lib/auth-validation";
-import { useAuth, useSourceConfig } from "@/lib/storage";
+import { getAniListOAuthUrl } from "@/lib/anilist";
+import { useAniListAuth, useAuth, useSourceConfig } from "@/lib/storage";
 import type { SourceInfo } from "@/lib/types";
 import { supabase } from "@/lib/supabase";
 
@@ -49,6 +50,9 @@ export default function LoginPage() {
   const [newName, setNewName] = useState("");
 
   const { enabledIds, customSources } = useSourceConfig();
+  const { aniListSession, saveAniListSession, disconnectAniList } = useAniListAuth();
+
+
   const [builtinSources, setBuiltinSources] = useState<SourceInfo[]>([]);
 
   useEffect(() => {
@@ -69,6 +73,27 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (window.location.hash.includes("anilist_token=")) {
+      const params = new URLSearchParams(window.location.hash.slice(1));
+      const token = params.get("anilist_token");
+      if (token) {
+        saveAniListSession({
+          token,
+          name: params.get("anilist_name") || "AniList User",
+          avatar: params.get("anilist_avatar") || undefined,
+        });
+        window.history.replaceState(null, "", window.location.pathname);
+      }
+    }
+    const qs = new URLSearchParams(window.location.search);
+    const err = qs.get("anilist_error");
+    if (err) {
+      void Promise.resolve().then(() => setError(err));
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, [saveAniListSession]);
 
   const pwCheck = checkPasswordStrength(password);
 
@@ -144,7 +169,7 @@ export default function LoginPage() {
     e.preventDefault();
     const err = validateUsername(newName);
     if (err) {
-      setError(err);
+      void Promise.resolve().then(() => setError(err));
       return;
     }
     setError(null);
@@ -449,6 +474,42 @@ export default function LoginPage() {
             </form>
           </div>
         )}
+        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-white">AniList Tracking</h2>
+            {aniListSession && (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-semibold text-emerald-400">
+                Connected
+              </span>
+            )}
+          </div>
+          {aniListSession ? (
+            <div className="space-y-3">
+              <p className="text-xs text-zinc-300">
+                Signed in as <span className="font-bold text-white">{aniListSession.name}</span> — chapters read are automatically synced to your AniList.
+              </p>
+              <button
+                type="button"
+                onClick={disconnectAniList}
+                className="w-full h-10 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-sm font-semibold text-red-400 transition"
+              >
+                Disconnect AniList
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Connect your AniList account to automatically sync reading progress across your manga &amp; manhwa.
+              </p>
+              <a
+                href={getAniListOAuthUrl("web")}
+                className="w-full h-10 rounded-xl bg-sky-600 hover:bg-sky-500 text-sm font-semibold text-white flex items-center justify-center transition"
+              >
+                Connect AniList
+              </a>
+            </div>
+          )}
+        </div>
       </div>
     </AppShell>
   );

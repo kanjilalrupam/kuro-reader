@@ -27,13 +27,15 @@ import {
   validateEmail,
   validateUsername,
 } from "../lib/auth-validation";
+import { getAniListOAuthUrl } from "../sources/anilist";
 import { ACTIVE_SOURCES_LIST } from "../sources/unified";
 
 import { supabase } from "../lib/supabase";
-import { useAuth } from "../storage/store";
+import { useAniListAuth, useAuth } from "../storage/store";
 import { useTheme } from "../theme";
 export function AccountScreen() {
   const { mode: themeMode, colors, toggleTheme } = useTheme();
+  const { aniListSession, disconnectAniList } = useAniListAuth();
   const {
     user,
     username,
@@ -438,6 +440,46 @@ export function AccountScreen() {
           </TouchableOpacity>
         </View>
       )}
+
+      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <View style={styles.sourcesHeader}>
+          <Text style={[styles.sourcesTitle, { color: colors.text }]}>
+            AniList Tracking
+          </Text>
+          {aniListSession && (
+            <View style={styles.countBadge}>
+              <Text style={styles.countBadgeText}>Connected</Text>
+            </View>
+          )}
+        </View>
+        {aniListSession ? (
+          <View style={{ gap: 10 }}>
+            <Text style={[styles.sourcesSub, { color: colors.text }]}>
+              Signed in as <Text style={{ fontWeight: "700" }}>{aniListSession.name}</Text> — chapters read are automatically synced to your AniList.
+            </Text>
+            <TouchableOpacity
+              onPress={() => void disconnectAniList()}
+              style={styles.signOutBtn}
+            >
+              <Text style={[styles.signOutText, { color: themeMode === "dark" ? "#fca5a5" : "#dc2626" }]}>
+                Disconnect AniList
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={{ gap: 10 }}>
+            <Text style={[styles.sourcesSub, { color: colors.textMuted }]}>
+              Connect your AniList account to automatically sync reading progress and status across your manga &amp; manhwa.
+            </Text>
+            <TouchableOpacity
+              onPress={() => void Linking.openURL(getAniListOAuthUrl("mobile"))}
+              style={[styles.primaryBtn, { backgroundColor: "#0284c7" }]}
+            >
+              <Text style={styles.primaryBtnText}>Connect AniList</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </View>
     </ScrollView>
   );
 }

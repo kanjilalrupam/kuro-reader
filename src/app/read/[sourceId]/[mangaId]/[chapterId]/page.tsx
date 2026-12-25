@@ -12,8 +12,10 @@ import {
   Settings,
   X,
 } from "lucide-react";
+import { fetchAniListInfo, parseChapterProgress, updateAniListProgress } from "@/lib/anilist";
 import {
   getCustomSourceHeaders,
+  useAniListAuth,
   useHistory,
   useLibrary,
   useReaderSettings,
@@ -46,6 +48,7 @@ function ReaderContent() {
   const { settings, updateSettings } = useReaderSettings();
   const { items: historyItems, recordProgress } = useHistory();
   const { markChapterRead } = useLibrary();
+  const { aniListSession } = useAniListAuth();
   const { enabledIds, hydrated } = useSourceConfig();
 
   const [unified, setUnified] = useState<UnifiedMangaResponse | null>(null);
@@ -210,6 +213,23 @@ function ReaderContent() {
     currentVariant?.title,
     markChapterRead,
   ]);
+
+  useEffect(() => {
+    if (!details || pages.length === 0 || !aniListSession?.token) return;
+    const chTitle = currentVariant?.title ?? "Chapter";
+    const chNum = parseChapterProgress(currentGroup?.chapterNumber ?? null, chTitle);
+    if (!chNum) return;
+    void fetchAniListInfo(details.title).then((info) => {
+      if (info?.id) {
+        void updateAniListProgress({
+          token: aniListSession.token,
+          mediaId: info.id,
+          progress: chNum,
+          status: "CURRENT",
+        });
+      }
+    });
+  }, [details, pages.length, currentGroup?.chapterNumber, currentVariant?.title, aniListSession?.token]);
 
   const flushProgress = useCallback(() => {
     if (!details || pages.length === 0) return;

@@ -321,3 +321,67 @@ export async function enrichWithAniList<
     };
   });
 }
+export const ANILIST_CLIENT_ID = "61561";
+export const ANILIST_REDIRECT_URI = "https://kuro-reader.vercel.app/api/anilist/callback";
+
+export function getAniListOAuthUrl(state: "web" | "mobile"): string {
+  const qs = new URLSearchParams({
+    client_id: ANILIST_CLIENT_ID,
+    redirect_uri: ANILIST_REDIRECT_URI,
+    response_type: "code",
+    state,
+  });
+  return `https://anilist.co/api/v2/oauth/authorize?${qs.toString()}`;
+}
+
+export function parseChapterProgress(
+  chapterNumber: number | null | undefined,
+  title: string
+): number | null {
+  if (typeof chapterNumber === "number" && Number.isFinite(chapterNumber) && chapterNumber > 0) {
+    return Math.floor(chapterNumber);
+  }
+  const m = title.match(/(?:ch(?:apter)?|ep(?:isode)?)\s*\.?\s*(\d+)/i) ?? title.match(/\b(\d+)\b/);
+  if (m && m[1]) {
+    const n = parseInt(m[1], 10);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
+const SAVE_PROGRESS_MUTATION = `
+mutation ($mediaId: Int, $progress: Int, $status: MediaListStatus) {
+  SaveMediaListEntry(mediaId: $mediaId, progress: $progress, status: $status) {
+    id
+    progress
+    status
+  }
+}
+`;
+
+export async function updateAniListProgress(params: {
+  token: string;
+  mediaId: number;
+  progress: number;
+  status?: "CURRENT" | "COMPLETED" | "PLANNING" | "PAUSED" | "DROPPED";
+}): Promise<boolean> {
+  const { token, mediaId, progress, status = "CURRENT" } = params;
+  if (!token || !mediaId || progress < 1) return false;
+  try {
+    const res = await fetch(ANILIST_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        query: SAVE_PROGRESS_MUTATION,
+        variables: { mediaId, progress: Math.floor(progress), status },
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

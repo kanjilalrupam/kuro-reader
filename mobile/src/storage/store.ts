@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { Session, User } from "@supabase/supabase-js";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Linking } from "react-native";
 import { supabase } from "../lib/supabase";
 import type {
   HistoryEntry,
@@ -433,4 +434,62 @@ export function useReaderSettings() {
   }, []);
 
   return { settings, updateSettings };
+}
+export interface AniListSession {
+  token: string;
+  name: string;
+  avatar?: string;
+}
+
+const ANILIST_KEY = "kuro.mobile.anilist.v1";
+
+export function useAniListAuth() {
+  const [aniListSession, setAniListSession] = useState<AniListSession | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const raw = await AsyncStorage.getItem(ANILIST_KEY);
+      setAniListSession(raw ? (JSON.parse(raw) as AniListSession) : null);
+    } catch {
+      setAniListSession(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+    const onUpdate = () => void reload();
+    listeners.add(onUpdate);
+
+    const handleUrl = async (url?: string | null) => {
+      if (!url || !url.startsWith("kuroreader://anilist-callback")) return;
+      const qIdx = url.indexOf("?");
+      if (qIdx < 0) return;
+      const params = new URLSearchParams(url.slice(qIdx + 1));
+      const token = params.get("token");
+      if (!token) return;
+      const next: AniListSession = {
+        token,
+        name: params.get("name") || "AniList User",
+        avatar: params.get("avatar") || undefined,
+      };
+      await AsyncStorage.setItem(ANILIST_KEY, JSON.stringify(next));
+      setAniListSession(next);
+      notify();
+    };
+
+    void Linking.getInitialURL().then(handleUrl);
+    const sub = Linking.addEventListener("url", (e: { url: string }) => void handleUrl(e.url));
+    return () => {
+      listeners.delete(onUpdate);
+      sub.remove();
+    };
+  }, [reload]);
+
+  const disconnectAniList = useCallback(async () => {
+    await AsyncStorage.removeItem(ANILIST_KEY);
+    setAniListSession(null);
+    notify();
+  }, []);
+
+  return { aniListSession, disconnectAniList };
 }

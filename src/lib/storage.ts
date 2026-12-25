@@ -611,3 +611,30 @@ export function useTheme() {
 
   return { theme, toggleTheme };
 }
+export interface AniListSession {
+  token: string;
+  name: string;
+  avatar?: string;
+}
+
+const ANILIST_STORAGE_KEY = "kuro.anilist.v1";
+
+export function useAniListAuth() {
+  const { value: aniListSession, update } = useSyncedStorage<AniListSession | null>(
+    ANILIST_STORAGE_KEY,
+    null
+  );
+
+  const saveAniListSession = useCallback(
+    (next: AniListSession) => {
+      update(next);
+    },
+    [update]
+  );
+
+  const disconnectAniList = useCallback(() => {
+    update(null);
+  }, [update]);
+
+  return { aniListSession, saveAniListSession, disconnectAniList };
+}

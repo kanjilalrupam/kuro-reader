@@ -23,8 +23,9 @@ import {
   Sparkles,
   X,
 } from "lucide-react-native";
+import { fetchAniListInfo, parseChapterProgress, updateAniListProgress } from "../sources/anilist";
 import { getChapterPages, getMangaDetails } from "../sources/unified";
-import { useHistory, useLibrary, useReaderSettings } from "../storage/store";
+import { useAniListAuth, useHistory, useLibrary, useReaderSettings } from "../storage/store";
 import type { Chapter, MangaItem, PageItem, ReadingMode } from "../types";
 
 interface Props {
@@ -65,6 +66,7 @@ export function ReaderScreen({
   const { settings, updateSettings } = useReaderSettings();
   const { items: historyItems, recordProgress } = useHistory();
   const { markChapterRead } = useLibrary();
+  const { aniListSession } = useAniListAuth();
 
   const [chapters, setChapters] = useState<Chapter[]>(initialChapters ?? []);
   const [pages, setPages] = useState<PageItem[]>([]);
@@ -220,6 +222,22 @@ export function ReaderScreen({
       chapter.title
     );
   }, [pages.length, manga.sourceId, manga.id, chapter.id, chapter.title, markChapterRead]);
+
+  useEffect(() => {
+    if (pages.length === 0 || !aniListSession?.token) return;
+    const chNum = parseChapterProgress(chapter.chapterNumber, chapter.title);
+    if (!chNum) return;
+    void fetchAniListInfo(manga.title).then((info) => {
+      if (info?.id) {
+        void updateAniListProgress({
+          token: aniListSession.token,
+          mediaId: info.id,
+          progress: chNum,
+          status: "CURRENT",
+        });
+      }
+    });
+  }, [pages.length, manga.title, chapter.chapterNumber, chapter.title, aniListSession?.token]);
 
   // Debounced progress save while reading
   useEffect(() => {
