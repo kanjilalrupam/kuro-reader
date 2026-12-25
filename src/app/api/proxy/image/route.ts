@@ -56,6 +56,9 @@ export async function GET(req: NextRequest) {
     if (referer) {
       headers.Referer = referer;
     }
+    if (isSuwayomiAsset) {
+      Object.assign(headers, getSuwayomiHeaders());
+    }
 
     let upstream = await fetch(parsed.toString(), { headers });
     if (upstream.status === 403 && referer) {
