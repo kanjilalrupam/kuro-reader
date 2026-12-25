@@ -72,3 +72,10 @@ html.light .text-zinc-400,
 html.light .text-zinc-500 {
   color: #64748b !important;
 }
+html.light .bg-zinc-800 {
+  background-color: #e2e8f0 !important;
+}
+
+html.light .text-indigo-200 {
+  color: #3730a3 !important;
+}

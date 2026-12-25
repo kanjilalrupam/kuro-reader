@@ -43,6 +43,34 @@ const ACTIVE_GROUPS = [
   { id: "group-anonymous", groupId: "f19ee895-ecd8-4061-a655-3d8f5c3aa7df" },
 ];
 
+export const ACTIVE_SOURCES_LIST: Array<{ id: string; name: string; kind: "Direct" | "Scanlation" }> = [
+  { id: "webtoons", name: "Webtoons", kind: "Direct" },
+  { id: "asurascans", name: "Asura Scans", kind: "Direct" },
+  { id: "thunderscans", name: "Thunderscans", kind: "Direct" },
+  { id: "mangadex-manhwa", name: "MangaDex (Manhwa)", kind: "Direct" },
+  { id: "mangadex-manga", name: "MangaDex (Manga)", kind: "Direct" },
+  { id: "mangadex-manhua", name: "MangaDex (Manhua)", kind: "Direct" },
+  { id: "mangadex", name: "MangaDex (All)", kind: "Direct" },
+  { id: "group-reset", name: "Reset Scans", kind: "Scanlation" },
+  { id: "group-rizz", name: "Rizz Fables", kind: "Scanlation" },
+  { id: "group-flame", name: "Flame Comics", kind: "Scanlation" },
+  { id: "group-drake", name: "Drake Scans", kind: "Scanlation" },
+  { id: "group-vortex", name: "Vortex Scans", kind: "Scanlation" },
+  { id: "group-temple", name: "Temple Scan", kind: "Scanlation" },
+  { id: "group-realm", name: "Realm Scans", kind: "Scanlation" },
+  { id: "group-kdt", name: "KDT Scans", kind: "Scanlation" },
+  { id: "group-stonescape", name: "StoneScape", kind: "Scanlation" },
+  { id: "group-manhuaplus", name: "Manhua Plus", kind: "Scanlation" },
+  { id: "group-rokari", name: "Rokari Comics", kind: "Scanlation" },
+  { id: "group-bbl", name: "BBL Scans", kind: "Scanlation" },
+  { id: "group-speedcat", name: "Speedcat", kind: "Scanlation" },
+  { id: "group-rehashed", name: "Rehashed Scans", kind: "Scanlation" },
+  { id: "group-reaper", name: "Reaper Scans", kind: "Scanlation" },
+  { id: "group-tcb", name: "TCB Scans", kind: "Scanlation" },
+  { id: "group-lht", name: "LHTranslation", kind: "Scanlation" },
+  { id: "group-anonymous", name: "/a/nonymous", kind: "Scanlation" },
+];
+
 const browseCache = new Map<string, { at: number; data: BrowseResult }>();
 const detailsCache = new Map<string, { at: number; data: MangaDetails }>();
 const BROWSE_TTL_MS = 2 * 60 * 1000;

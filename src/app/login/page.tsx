@@ -1,12 +1,14 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   Check,
   CheckCircle2,
   Cloud,
   Eye,
   EyeOff,
+  Layers,
   Loader2,
   LogOut,
   RefreshCw,
@@ -18,7 +20,8 @@ import {
   validateEmail,
   validateUsername,
 } from "@/lib/auth-validation";
-import { useAuth } from "@/lib/storage";
+import { useAuth, useSourceConfig } from "@/lib/storage";
+import type { SourceInfo } from "@/lib/types";
 import { supabase } from "@/lib/supabase";
 
 export default function LoginPage() {
@@ -44,6 +47,24 @@ export default function LoginPage() {
 
   const [editingName, setEditingName] = useState(false);
   const [newName, setNewName] = useState("");
+
+  const { enabledIds, customSources } = useSourceConfig();
+  const [builtinSources, setBuiltinSources] = useState<SourceInfo[]>([]);
+
+  useEffect(() => {
+    if (!user) return;
+    fetch("/api/sources")
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d.sources)) setBuiltinSources(d.sources);
+      })
+      .catch(() => {});
+  }, [user]);
+
+  const activeSources = [
+    ...builtinSources.filter((s) => enabledIds.length === 0 || enabledIds.includes(s.id)),
+    ...customSources.map((c) => ({ id: c.id, name: c.name, lang: c.lang })),
+  ];
 
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -219,11 +240,44 @@ export default function LoginPage() {
 
               <button
                 onClick={() => void signOut()}
-                className="w-full h-10 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-sm font-semibold text-red-300 flex items-center justify-center gap-2 transition"
+                className="w-full h-10 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-sm font-semibold text-red-400 flex items-center justify-center gap-2 transition"
               >
                 <LogOut className="w-4 h-4" />
                 Sign Out
               </button>
+            </div>
+
+            <div className="pt-4 border-t border-zinc-800 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-indigo-400" />
+                  <span className="text-sm font-semibold text-white">
+                    Active Sources &amp; Scanlations
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-semibold text-emerald-400">
+                    {activeSources.length} Active
+                  </span>
+                  <Link
+                    href="/sources"
+                    className="text-xs font-medium text-indigo-400 hover:text-indigo-300"
+                  >
+                    Manage
+                  </Link>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {activeSources.map((src) => (
+                  <span
+                    key={src.id}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-950 border border-zinc-800 text-[11px] font-medium text-zinc-200"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    {src.name}
+                  </span>
+                ))}
+              </div>
             </div>
           </div>
         ) : (
@@ -239,7 +293,7 @@ export default function LoginPage() {
             <button
               type="button"
               onClick={() => void handleGoogle()}
-              className="w-full h-11 rounded-xl bg-white hover:bg-zinc-100 text-zinc-900 text-sm font-semibold flex items-center justify-center gap-2.5 transition"
+              className="w-full h-11 rounded-xl bg-white hover:bg-zinc-100 border border-zinc-200 text-zinc-900 text-sm font-semibold flex items-center justify-center gap-2.5 transition"
             >
               <span className="font-bold text-base">G</span>
               Continue with Google

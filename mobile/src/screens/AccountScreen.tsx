@@ -15,6 +15,7 @@ import {
   Cloud,
   Eye,
   EyeOff,
+  Layers,
   LogOut,
   Moon,
   RefreshCw,
@@ -26,10 +27,11 @@ import {
   validateEmail,
   validateUsername,
 } from "../lib/auth-validation";
+import { ACTIVE_SOURCES_LIST } from "../sources/unified";
+
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../storage/store";
 import { useTheme } from "../theme";
-
 export function AccountScreen() {
   const { mode: themeMode, colors, toggleTheme } = useTheme();
   const {
@@ -44,33 +46,26 @@ export function AccountScreen() {
     signOut,
     syncNow,
   } = useAuth();
-
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [usernameInput, setUsernameInput] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-
   const [editingName, setEditingName] = useState(false);
   const [newName, setNewName] = useState("");
-
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
   const pwCheck = checkPasswordStrength(password);
-
   async function handleSubmit() {
     setError(null);
     setMessage(null);
-
     const emailErr = validateEmail(email);
     if (emailErr) {
       setError(emailErr);
       return;
     }
-
     if (mode === "signup") {
       const nameErr = validateUsername(usernameInput);
       if (nameErr) {
@@ -91,7 +86,6 @@ export function AccountScreen() {
       setError("Enter your password.");
       return;
     }
-
     setSubmitting(true);
     try {
       if (mode === "signin") {
@@ -115,7 +109,6 @@ export function AccountScreen() {
       setSubmitting(false);
     }
   }
-
   async function handleGoogle() {
     setError(null);
     setMessage(null);
@@ -126,7 +119,6 @@ export function AccountScreen() {
       setError(e instanceof Error ? e.message : "Google Sign-In failed");
     }
   }
-
   async function handleSaveUsername() {
     const err = validateUsername(newName);
     if (err) {
@@ -142,7 +134,6 @@ export function AccountScreen() {
       setError(e instanceof Error ? e.message : "Could not update username");
     }
   }
-
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.bg }]}
@@ -160,12 +151,12 @@ export function AccountScreen() {
           {themeMode === "dark" ? <Sun size={18} color="#fbbf24" /> : <Moon size={18} color="#4f46e5" />}
         </TouchableOpacity>
       </View>
-
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color="#6366f1" />
         </View>
       ) : user ? (
+        <>
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.profileRow}>
             <View style={styles.avatar}>
@@ -175,7 +166,7 @@ export function AccountScreen() {
             </View>
             <View style={styles.profileMeta}>
               <Text style={[styles.usernameTitle, { color: colors.text }]}>@{username ?? "reader"}</Text>
-              <Text style={styles.email}>{user.email}</Text>
+              <Text style={[styles.email, { color: colors.textMuted }]}>{user.email}</Text>
               <View style={styles.syncBadge}>
                 <CheckCircle2 size={13} color="#34d399" />
                 <Text style={styles.syncText}>
@@ -184,7 +175,6 @@ export function AccountScreen() {
               </View>
             </View>
           </View>
-
           {editingName ? (
             <View style={styles.editRow}>
               <TextInput
@@ -192,7 +182,7 @@ export function AccountScreen() {
                 onChangeText={setNewName}
                 placeholder="New username (3-20 chars)"
                 placeholderTextColor="#71717a"
-                style={[styles.input, { flex: 1, height: 38 }]}
+                style={[styles.input, { flex: 1, height: 38, backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
               />
               <TouchableOpacity
                 onPress={() => void handleSaveUsername()}
@@ -202,9 +192,9 @@ export function AccountScreen() {
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => setEditingName(false)}
-                style={styles.cancelSmallBtn}
+                style={[styles.cancelSmallBtn, { backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border }]}
               >
-                <Text style={styles.cancelSmallText}>Cancel</Text>
+                <Text style={[styles.cancelSmallText, { color: colors.text }]}>Cancel</Text>
               </TouchableOpacity>
             </View>
           ) : (
@@ -217,10 +207,9 @@ export function AccountScreen() {
               <Text style={styles.editLink}>Change username</Text>
             </TouchableOpacity>
           )}
-
           {error && (
             <View style={{ gap: 6 }}>
-              <Text style={styles.error}>{error}</Text>
+              <Text style={[styles.error, { color: themeMode === "dark" ? "#fca5a5" : "#dc2626" }]}>{error}</Text>
               {error.toLowerCase().includes("not confirmed") && email.trim().length > 0 && (
                 <TouchableOpacity
                   onPress={async () => {
@@ -234,8 +223,7 @@ export function AccountScreen() {
               )}
             </View>
           )}
-          {message && <Text style={styles.success}>{message}</Text>}
-
+          {message && <Text style={[styles.success, { color: themeMode === "dark" ? "#6ee7b7" : "#059669" }]}>{message}</Text>}
           <TouchableOpacity
             disabled={syncing}
             onPress={() => void syncNow()}
@@ -246,51 +234,81 @@ export function AccountScreen() {
               {syncing ? "Syncing..." : "Sync Now"}
             </Text>
           </TouchableOpacity>
-
           <TouchableOpacity
             onPress={() => void signOut()}
             style={styles.signOutBtn}
           >
-            <LogOut size={16} color="#fca5a5" />
-            <Text style={styles.signOutText}>Sign Out</Text>
+            <LogOut size={16} color={themeMode === "dark" ? "#fca5a5" : "#dc2626"} />
+            <Text style={[styles.signOutText, { color: themeMode === "dark" ? "#fca5a5" : "#dc2626" }]}>Sign Out</Text>
           </TouchableOpacity>
         </View>
+        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={styles.sourcesHeader}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Layers size={18} color="#818cf8" />
+              <Text style={[styles.sourcesTitle, { color: colors.text }]}>
+                Active Sources &amp; Scanlations
+              </Text>
+            </View>
+            <View style={styles.countBadge}>
+              <Text style={styles.countBadgeText}>{ACTIVE_SOURCES_LIST.length} Active</Text>
+            </View>
+          </View>
+          <Text style={[styles.sourcesSub, { color: colors.textMuted }]}>
+            All sources and scanlation groups enabled in unified browse &amp; search:
+          </Text>
+          <View style={styles.sourcesWrap}>
+            {ACTIVE_SOURCES_LIST.map((src) => (
+              <View
+                key={src.id}
+                style={[
+                  styles.sourcePill,
+                  { backgroundColor: colors.bg, borderColor: colors.border },
+                ]}
+              >
+                <View style={styles.activeDot} />
+                <Text style={[styles.sourcePillText, { color: colors.text }]}>
+                  {src.name}
+                </Text>
+              </View>
+            ))}
+          </View>
+        </View>
+        </>
       ) : (
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <View style={styles.cloudBanner}>
+          <View style={[styles.cloudBanner, { backgroundColor: themeMode === "dark" ? "rgba(99,102,241,0.12)" : "rgba(79,70,229,0.08)", borderWidth: 1, borderColor: themeMode === "dark" ? "rgba(99,102,241,0.25)" : "rgba(79,70,229,0.2)" }]}>
             <Cloud size={20} color="#818cf8" />
-            <Text style={styles.bannerText}>
+            <Text style={[styles.bannerText, { color: themeMode === "dark" ? "#c7d2fe" : "#3730a3" }]}>
               Sign in with Google or your KuroReader account to sync your
               Library and progress across Web and Android.
             </Text>
           </View>
-
           <TouchableOpacity
             onPress={() => void handleGoogle()}
-            style={styles.googleBtn}
+            style={[styles.googleBtn, { borderWidth: 1, borderColor: colors.border }]}
           >
             <Text style={styles.googleG}>G</Text>
             <Text style={styles.googleText}>Continue with Google</Text>
           </TouchableOpacity>
-
           <View style={styles.dividerRow}>
-            <View style={styles.dividerLine} />
+            <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
             <Text style={styles.dividerText}>OR WITH EMAIL</Text>
-            <View style={styles.dividerLine} />
+            <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
           </View>
-
-          <View style={styles.toggleRow}>
+          <View style={[styles.toggleRow, { backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border }]}>
             <TouchableOpacity
               onPress={() => {
                 setMode("signin");
                 setError(null);
               }}
-              style={[styles.tab, mode === "signin" && styles.tabActive]}
+              style={[styles.tab, mode === "signin" && { backgroundColor: themeMode === "dark" ? "#27272a" : "#ffffff", borderWidth: themeMode === "light" ? 1 : 0, borderColor: colors.border }]}
             >
               <Text
                 style={[
                   styles.tabText,
-                  mode === "signin" && styles.tabTextActive,
+                  { color: colors.textMuted },
+                  mode === "signin" && { color: colors.text },
                 ]}
               >
                 Sign In
@@ -301,19 +319,19 @@ export function AccountScreen() {
                 setMode("signup");
                 setError(null);
               }}
-              style={[styles.tab, mode === "signup" && styles.tabActive]}
+              style={[styles.tab, mode === "signup" && { backgroundColor: themeMode === "dark" ? "#27272a" : "#ffffff", borderWidth: themeMode === "light" ? 1 : 0, borderColor: colors.border }]}
             >
               <Text
                 style={[
                   styles.tabText,
-                  mode === "signup" && styles.tabTextActive,
+                  { color: colors.textMuted },
+                  mode === "signup" && { color: colors.text },
                 ]}
               >
                 Create Account
               </Text>
             </TouchableOpacity>
           </View>
-
           {mode === "signup" && (
             <TextInput
               value={usernameInput}
@@ -321,10 +339,9 @@ export function AccountScreen() {
               autoCapitalize="none"
               placeholder="Username (3-20 chars, letters/numbers/_)"
               placeholderTextColor="#71717a"
-              style={styles.input}
+              style={[styles.input, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
             />
           )}
-
           <TextInput
             value={email}
             onChangeText={setEmail}
@@ -332,10 +349,9 @@ export function AccountScreen() {
             keyboardType="email-address"
             placeholder="Email address"
             placeholderTextColor="#71717a"
-            style={styles.input}
+            style={[styles.input, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
           />
-
-          <View style={styles.pwWrap}>
+          <View style={[styles.pwWrap, { backgroundColor: colors.bg, borderColor: colors.border }]}>
             <TextInput
               value={password}
               onChangeText={setPassword}
@@ -346,7 +362,7 @@ export function AccountScreen() {
                   : "Password"
               }
               placeholderTextColor="#71717a"
-              style={styles.pwInput}
+              style={[styles.pwInput, { color: colors.text }]}
             />
             <TouchableOpacity
               onPress={() => setShowPassword((v) => !v)}
@@ -359,7 +375,6 @@ export function AccountScreen() {
               )}
             </TouchableOpacity>
           </View>
-
           {mode === "signup" && (
             <>
               <TextInput
@@ -368,9 +383,8 @@ export function AccountScreen() {
                 secureTextEntry={!showPassword}
                 placeholder="Confirm password"
                 placeholderTextColor="#71717a"
-                style={styles.input}
+                style={[styles.input, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
               />
-
               <View style={styles.rulesGrid}>
                 {(
                   [
@@ -392,10 +406,9 @@ export function AccountScreen() {
               </View>
             </>
           )}
-
           {error && (
             <View style={{ gap: 6 }}>
-              <Text style={styles.error}>{error}</Text>
+              <Text style={[styles.error, { color: themeMode === "dark" ? "#fca5a5" : "#dc2626" }]}>{error}</Text>
               {error.toLowerCase().includes("not confirmed") && email.trim().length > 0 && (
                 <TouchableOpacity
                   onPress={async () => {
@@ -409,8 +422,7 @@ export function AccountScreen() {
               )}
             </View>
           )}
-          {message && <Text style={styles.success}>{message}</Text>}
-
+          {message && <Text style={[styles.success, { color: themeMode === "dark" ? "#6ee7b7" : "#059669" }]}>{message}</Text>}
           <TouchableOpacity
             disabled={submitting}
             onPress={() => void handleSubmit()}
@@ -429,7 +441,6 @@ export function AccountScreen() {
     </ScrollView>
   );
 }
-
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#09090b" },
   scrollContent: { padding: 14, gap: 16, paddingBottom: 32 },
@@ -578,4 +589,33 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   signOutText: { color: "#fca5a5", fontSize: 13, fontWeight: "600" },
+  sourcesHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  sourcesTitle: { fontSize: 15, fontWeight: "700" },
+  sourcesSub: { fontSize: 12, lineHeight: 17 },
+  countBadge: {
+    backgroundColor: "rgba(16,185,129,0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(16,185,129,0.3)",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  countBadgeText: { color: "#10b981", fontSize: 11, fontWeight: "700" },
+  sourcesWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  sourcePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  activeDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#10b981" },
+  sourcePillText: { fontSize: 11, fontWeight: "600" },
 });
