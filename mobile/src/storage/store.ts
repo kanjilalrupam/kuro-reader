@@ -161,6 +161,9 @@ export function useAuth() {
         options: { data: { username: cleanName } },
       });
       if (error) throw error;
+      if (data.user && (!data.user.identities || data.user.identities.length === 0)) {
+        throw new Error("An account with this email already exists. Sign in or use Continue with Google.");
+      }
       if (data.user && data.session) {
         await supabase.from("kuro_profiles").upsert(
           { user_id: data.user.id, username: cleanName, updated_at: Date.now() },
