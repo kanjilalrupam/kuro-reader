@@ -13,12 +13,15 @@ import {
   BookMarked,
   ChevronRight,
   Compass,
+  Moon,
   Plus,
   Search,
+  Sun,
   X,
 } from "lucide-react-native";
 import { browseUnified } from "../sources/unified";
 import { useLibrary } from "../storage/store";
+import { useTheme } from "../theme";
 import type { LibraryCategory, MangaItem } from "../types";
 
 const CATEGORIES: Array<"All" | LibraryCategory> = [
@@ -55,6 +58,7 @@ function EditorialCard({
   onQuickAdd?: () => void;
   isSaved?: boolean;
 }) {
+  const { colors } = useTheme();
   return (
     <TouchableOpacity
       activeOpacity={0.82}
@@ -102,7 +106,7 @@ function EditorialCard({
         )}
       </View>
 
-      <Text numberOfLines={2} style={styles.cardTitle}>
+      <Text numberOfLines={2} style={[styles.cardTitle, { color: colors.text }]}>
         {manga.title}
       </Text>
     </TouchableOpacity>
@@ -111,6 +115,7 @@ function EditorialCard({
 
 export function LibraryScreen({ onOpenManga, onGoBrowse }: Props) {
   const { list, entries, addOrUpdateManga } = useLibrary();
+  const { mode, colors, toggleTheme } = useTheme();
   const [category, setCategory] = useState<"All" | LibraryCategory>("All");
   const [filter, setFilter] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -137,7 +142,7 @@ export function LibraryScreen({ onOpenManga, onGoBrowse }: Props) {
 
   return (
     <ScrollView
-      style={styles.container}
+      style={[styles.container, { backgroundColor: colors.bg }]}
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}
     >
@@ -145,22 +150,34 @@ export function LibraryScreen({ onOpenManga, onGoBrowse }: Props) {
       <View style={styles.topBar}>
         <View style={styles.brandRow}>
           <BookMarked size={20} color="#818cf8" />
-          <Text style={styles.brandTitle}>Library</Text>
+          <Text style={[styles.brandTitle, { color: colors.text }]}>Library</Text>
         </View>
 
-        <TouchableOpacity
-          onPress={() => {
-            setSearchOpen((v) => !v);
-            if (searchOpen) setFilter("");
-          }}
-          style={styles.iconBtn}
-        >
-          {searchOpen ? (
-            <X size={18} color="#e4e4e7" />
-          ) : (
-            <Search size={18} color="#e4e4e7" />
-          )}
-        </TouchableOpacity>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <TouchableOpacity
+            onPress={toggleTheme}
+            style={[styles.iconBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          >
+            {mode === "dark" ? (
+              <Sun size={18} color="#fbbf24" />
+            ) : (
+              <Moon size={18} color="#4f46e5" />
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => {
+              setSearchOpen((v) => !v);
+              if (searchOpen) setFilter("");
+            }}
+            style={[styles.iconBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          >
+            {searchOpen ? (
+              <X size={18} color={colors.text} />
+            ) : (
+              <Search size={18} color={colors.text} />
+            )}
+          </TouchableOpacity>
+        </View>
       </View>
 
       {searchOpen && (
@@ -200,13 +217,13 @@ export function LibraryScreen({ onOpenManga, onGoBrowse }: Props) {
 
       {/* Saved Series Section */}
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Your Collection</Text>
+        <Text style={[styles.sectionTitle, { color: colors.text }]}>Your Collection</Text>
         <Text style={styles.sectionCount}>{filtered.length} titles</Text>
       </View>
 
       {filtered.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <Text style={styles.emptyTitle}>
+        <View style={[styles.emptyBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <Text style={[styles.emptyTitle, { color: colors.text }]}>
             {list.length === 0 ? "No saved series yet" : "No matches found"}
           </Text>
           <Text style={styles.emptySub}>
@@ -239,7 +256,7 @@ export function LibraryScreen({ onOpenManga, onGoBrowse }: Props) {
       {popular.length > 0 && (
         <>
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Most Recent Popular</Text>
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>Most Recent Popular</Text>
             <TouchableOpacity onPress={onGoBrowse} style={styles.seeAllBtn}>
               <Text style={styles.seeAllText}>Browse all</Text>
               <ChevronRight size={14} color="#818cf8" />

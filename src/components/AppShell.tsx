@@ -8,11 +8,13 @@ import {
   Clock,
   Compass,
   Layers,
+  Moon,
   Search,
+  Sun,
   Sparkles,
   User,
 } from "lucide-react";
-import { useAuth } from "@/lib/storage";
+import { useAuth, useTheme } from "@/lib/storage";
 
 const NAV_ITEMS = [
   { href: "/", label: "Library", icon: BookMarked },
@@ -26,6 +28,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [quickQuery, setQuickQuery] = useState("");
   const { user, username } = useAuth();
+  const { theme, toggleTheme } = useTheme();
 
   function handleQuickSearch(e: FormEvent) {
     e.preventDefault();
@@ -107,6 +110,15 @@ export function AppShell({ children }: { children: ReactNode }) {
           </form>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle light or dark theme"
+              className="w-9 h-9 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 flex items-center justify-center text-zinc-300 transition"
+              title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            >
+              {theme === "dark" ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-indigo-500" />}
+            </button>
             <Link
               href="/browse"
               className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition"

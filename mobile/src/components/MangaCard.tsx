@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { useTheme } from "../theme";
 import type { MangaItem } from "../types";
 
 const SCREEN_W = Dimensions.get("window").width;
@@ -19,13 +20,14 @@ interface Props {
 }
 
 export function MangaCard({ manga, onPress, subtitle }: Props) {
+  const { colors } = useTheme();
   return (
     <TouchableOpacity
       activeOpacity={0.8}
       onPress={onPress}
-      style={styles.card}
+      style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}
     >
-      <View style={styles.coverWrap}>
+      <View style={[styles.coverWrap, { backgroundColor: colors.bg }]}>
         {manga.coverUrl ? (
           <Image
             source={{ uri: manga.coverUrl, headers: manga.coverHeaders }}
@@ -44,11 +46,11 @@ export function MangaCard({ manga, onPress, subtitle }: Props) {
         )}
       </View>
       <View style={styles.info}>
-        <Text numberOfLines={2} style={styles.title}>
+        <Text numberOfLines={2} style={[styles.title, { color: colors.text }]}>
           {manga.title}
         </Text>
         {(subtitle || manga.author) && (
-          <Text numberOfLines={1} style={styles.sub}>
+          <Text numberOfLines={1} style={[styles.sub, { color: colors.textMuted }]}>
             {subtitle ?? manga.author}
           </Text>
         )}

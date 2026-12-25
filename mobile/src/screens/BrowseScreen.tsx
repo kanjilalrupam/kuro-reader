@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+﻿import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -14,6 +14,8 @@ import {
   AlertCircle,
   Compass,
   Flame,
+  Moon,
+  Sun,
   RotateCcw,
   Search,
   Sparkles,
@@ -21,6 +23,7 @@ import {
 } from "lucide-react-native";
 import { MangaCard } from "../components/MangaCard";
 import { browseUnified } from "../sources/unified";
+import { useTheme } from "../theme";
 import type { FormatFilter, MangaItem } from "../types";
 
 interface Props {
@@ -35,6 +38,7 @@ const FORMATS: Array<[FormatFilter, string]> = [
 ];
 
 export function BrowseScreen({ onOpenManga }: Props) {
+  const { mode: themeMode, colors, toggleTheme } = useTheme();
   const [mode, setMode] = useState<"popular" | "latest" | "search">("popular");
   const [format, setFormat] = useState<FormatFilter>("all");
   const [query, setQuery] = useState("");
@@ -103,15 +107,22 @@ export function BrowseScreen({ onOpenManga }: Props) {
   }
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.bg }]}>
       {/* Compact Top Row: Title + Popular/Latest Segmented Toggle */}
       <View style={styles.topRow}>
         <View style={styles.titleRow}>
           <Compass size={20} color="#818cf8" />
-          <Text style={styles.title}>Browse</Text>
+          <Text style={[styles.title, { color: colors.text }]}>Browse</Text>
         </View>
 
-        <View style={styles.modeToggle}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <TouchableOpacity
+            onPress={toggleTheme}
+            style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" }}
+          >
+            {themeMode === "dark" ? <Sun size={16} color="#fbbf24" /> : <Moon size={16} color="#4f46e5" />}
+          </TouchableOpacity>
+        <View style={[styles.modeToggle, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <TouchableOpacity
             onPress={() => {
               setMode("popular");
@@ -149,11 +160,12 @@ export function BrowseScreen({ onOpenManga }: Props) {
             </Text>
           </TouchableOpacity>
         </View>
+        </View>
       </View>
 
       {/* Search Bar with Clear Button */}
       <View style={styles.searchRow}>
-        <View style={styles.searchWrap}>
+        <View style={[styles.searchWrap, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <Search size={16} color="#71717a" />
           <TextInput
             value={query}
@@ -162,7 +174,7 @@ export function BrowseScreen({ onOpenManga }: Props) {
             returnKeyType="search"
             placeholder="Search any title across all sources..."
             placeholderTextColor="#71717a"
-            style={styles.searchInput}
+            style={[styles.searchInput, { color: colors.text }]}
           />
           {query.length > 0 && (
             <TouchableOpacity

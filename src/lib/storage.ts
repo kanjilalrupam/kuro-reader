@@ -25,6 +25,7 @@ const KEYS = {
   settings: "kuro.readerSettings.v1",
   enabledSources: "kuro.enabledSources.v1",
   customSources: "kuro.customSources.v1",
+  theme: "kuro.theme.v1",
 };
 
 const STORAGE_EVENT = "kuro-storage-update";
@@ -587,4 +588,26 @@ export function useAuth() {
     signOut,
     syncNow: () => (user ? syncNow(user.id) : Promise.resolve()),
   };
+}
+export type ThemeMode = "dark" | "light";
+
+export function useTheme() {
+  const { value: theme, update } = useSyncedStorage<ThemeMode>(
+    KEYS.theme,
+    "dark"
+  );
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const root = document.documentElement;
+    root.classList.remove("dark", "light");
+    root.classList.add(theme);
+    root.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    update((prev) => (prev === "dark" ? "light" : "dark"));
+  }, [update]);
+
+  return { theme, toggleTheme };
 }

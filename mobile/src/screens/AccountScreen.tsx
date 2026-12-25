@@ -16,7 +16,9 @@ import {
   Eye,
   EyeOff,
   LogOut,
+  Moon,
   RefreshCw,
+  Sun,
   User,
 } from "lucide-react-native";
 import {
@@ -26,8 +28,10 @@ import {
 } from "../lib/auth-validation";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../storage/store";
+import { useTheme } from "../theme";
 
 export function AccountScreen() {
+  const { mode: themeMode, colors, toggleTheme } = useTheme();
   const {
     user,
     username,
@@ -141,12 +145,20 @@ export function AccountScreen() {
 
   return (
     <ScrollView
-      style={styles.container}
+      style={[styles.container, { backgroundColor: colors.bg }]}
       contentContainerStyle={styles.scrollContent}
     >
-      <View style={styles.header}>
-        <User size={22} color="#818cf8" />
-        <Text style={styles.title}>Account &amp; Sync</Text>
+      <View style={[styles.header, { justifyContent: "space-between" }]}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <User size={22} color="#818cf8" />
+          <Text style={[styles.title, { color: colors.text }]}>Account &amp; Sync</Text>
+        </View>
+        <TouchableOpacity
+          onPress={toggleTheme}
+          style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" }}
+        >
+          {themeMode === "dark" ? <Sun size={18} color="#fbbf24" /> : <Moon size={18} color="#4f46e5" />}
+        </TouchableOpacity>
       </View>
 
       {loading ? (
@@ -154,7 +166,7 @@ export function AccountScreen() {
           <ActivityIndicator size="large" color="#6366f1" />
         </View>
       ) : user ? (
-        <View style={styles.card}>
+        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.profileRow}>
             <View style={styles.avatar}>
               <Text style={styles.avatarText}>
@@ -162,7 +174,7 @@ export function AccountScreen() {
               </Text>
             </View>
             <View style={styles.profileMeta}>
-              <Text style={styles.usernameTitle}>@{username ?? "reader"}</Text>
+              <Text style={[styles.usernameTitle, { color: colors.text }]}>@{username ?? "reader"}</Text>
               <Text style={styles.email}>{user.email}</Text>
               <View style={styles.syncBadge}>
                 <CheckCircle2 size={13} color="#34d399" />
@@ -244,7 +256,7 @@ export function AccountScreen() {
           </TouchableOpacity>
         </View>
       ) : (
-        <View style={styles.card}>
+        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.cloudBanner}>
             <Cloud size={20} color="#818cf8" />
             <Text style={styles.bannerText}>

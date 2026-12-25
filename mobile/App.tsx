@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { BackHandler, Linking, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { supabase } from "./src/lib/supabase";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { BookMarked, Clock, Compass, Sparkles, User } from "lucide-react-native";
+import { supabase } from "./src/lib/supabase";
 import { AccountScreen } from "./src/screens/AccountScreen";
 import { BrowseScreen } from "./src/screens/BrowseScreen";
 import { HistoryScreen } from "./src/screens/HistoryScreen";
@@ -11,11 +11,13 @@ import { LibraryScreen } from "./src/screens/LibraryScreen";
 import { MangaDetailScreen } from "./src/screens/MangaDetailScreen";
 import { ReaderScreen } from "./src/screens/ReaderScreen";
 import { UpdatesScreen } from "./src/screens/UpdatesScreen";
+import { ThemeProvider, useTheme } from "./src/theme";
 import type { Chapter, MangaItem } from "./src/types";
 
 type Tab = "library" | "browse" | "updates" | "history" | "account";
 
-export default function App() {
+function AppInner() {
+  const { mode, colors } = useTheme();
   const [tab, setTab] = useState<Tab>("browse");
   const [selectedManga, setSelectedManga] = useState<MangaItem | null>(null);
   const [readerState, setReaderState] = useState<{
@@ -23,6 +25,30 @@ export default function App() {
     chapter: Chapter;
     chapters?: Chapter[];
   } | null>(null);
+
+  useEffect(() => {
+    const handleAuthUrl = async (url: string) => {
+      if (!url.includes("auth-callback")) return;
+      const hash = url.split("#")[1] ?? "";
+      const query = url.split("?")[1]?.split("#")[0] ?? "";
+      const params = new URLSearchParams(hash || query);
+      const access_token = params.get("access_token");
+      const refresh_token = params.get("refresh_token");
+      const code = params.get("code");
+      if (access_token && refresh_token) {
+        await supabase.auth.setSession({ access_token, refresh_token });
+      } else if (code) {
+        await supabase.auth.exchangeCodeForSession(code);
+      }
+    };
+    void Linking.getInitialURL().then((u) => {
+      if (u) void handleAuthUrl(u);
+    });
+    const linkSub = Linking.addEventListener("url", (e) => {
+      void handleAuthUrl(e.url);
+    });
+    return () => linkSub.remove();
+  }, []);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -40,9 +66,12 @@ export default function App() {
   }, [readerState, selectedManga]);
 
   return (
-    <SafeAreaProvider>
-      <StatusBar style="light" />
-      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
+    <>
+      <StatusBar style={mode === "dark" ? "light" : "dark"} />
+      <SafeAreaView
+        style={[styles.root, { backgroundColor: colors.bg }]}
+        edges={["top", "bottom"]}
+      >
         {readerState ? (
           <ReaderScreen
             manga={readerState.manga}
@@ -92,7 +121,15 @@ export default function App() {
               {tab === "account" && <AccountScreen />}
             </View>
 
-            <View style={styles.tabBar}>
+            <View
+              style={[
+                styles.tabBar,
+                {
+                  backgroundColor: colors.bg,
+                  borderTopColor: colors.border,
+                },
+              ]}
+            >
               {(
                 [
                   ["library", "Library", BookMarked],
@@ -109,11 +146,14 @@ export default function App() {
                     onPress={() => setTab(key)}
                     style={styles.tabItem}
                   >
-                    <Icon size={20} color={active ? "#818cf8" : "#71717a"} />
+                    <Icon
+                      size={20}
+                      color={active ? colors.accentSoft : colors.textMuted}
+                    />
                     <Text
                       style={[
                         styles.tabLabel,
-                        active && styles.tabLabelActive,
+                        { color: active ? colors.accentSoft : colors.textMuted },
                       ]}
                     >
                       {label}
@@ -125,20 +165,28 @@ export default function App() {
           </View>
         )}
       </SafeAreaView>
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <AppInner />
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#09090b" },
+  root: { flex: 1 },
   main: { flex: 1 },
   content: { flex: 1 },
   tabBar: {
     height: 60,
     flexDirection: "row",
     borderTopWidth: 1,
-    borderTopColor: "#27272a",
-    backgroundColor: "#09090b",
   },
   tabItem: {
     flex: 1,
@@ -146,6 +194,5 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 4,
   },
-  tabLabel: { color: "#71717a", fontSize: 11, fontWeight: "600" },
-  tabLabelActive: { color: "#818cf8" },
+  tabLabel: { fontSize: 11, fontWeight: "600" },
 });

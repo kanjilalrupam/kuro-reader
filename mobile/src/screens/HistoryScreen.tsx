@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import { Clock, Play, Trash2 } from "lucide-react-native";
 import { useHistory } from "../storage/store";
+import { useTheme } from "../theme";
 import type { Chapter, MangaItem } from "../types";
 
 interface Props {
@@ -17,13 +18,14 @@ interface Props {
 
 export function HistoryScreen({ onOpenReader }: Props) {
   const { items, clearHistory } = useHistory();
+  const { colors } = useTheme();
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.bg }]}>
       <View style={styles.header}>
         <View style={styles.titleRow}>
           <Clock size={22} color="#818cf8" />
-          <Text style={styles.title}>History</Text>
+          <Text style={[styles.title, { color: colors.text }]}>History</Text>
         </View>
         {items.length > 0 && (
           <TouchableOpacity onPress={clearHistory} style={styles.clearBtn}>
@@ -65,14 +67,14 @@ export function HistoryScreen({ onOpenReader }: Props) {
                   }
                 )
               }
-              style={styles.row}
+              style={[styles.row, { backgroundColor: colors.surface, borderColor: colors.border }]}
             >
               <Image
                 source={{ uri: item.coverUrl, headers: item.coverHeaders }}
                 style={styles.thumb}
               />
               <View style={styles.meta}>
-                <Text numberOfLines={1} style={styles.mangaTitle}>
+                <Text numberOfLines={1} style={[styles.mangaTitle, { color: colors.text }]}>
                   {item.mangaTitle}
                 </Text>
                 <Text numberOfLines={1} style={styles.chTitle}>

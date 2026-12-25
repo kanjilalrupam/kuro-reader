@@ -32,3 +32,43 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #3f3f46;
 }
+html.light {
+  --background: #f8fafc;
+  --foreground: #09090b;
+}
+
+html.light body {
+  background: #f8fafc;
+  color: #09090b;
+}
+
+html.light .bg-zinc-950,
+html.light .bg-zinc-950\/95,
+html.light .bg-zinc-950\/85 {
+  background-color: #ffffff !important;
+}
+
+html.light .bg-zinc-900,
+html.light .bg-zinc-900\/90,
+html.light .bg-zinc-900\/60,
+html.light .bg-zinc-900\/50,
+html.light .bg-zinc-900\/40 {
+  background-color: #f1f5f9 !important;
+}
+
+html.light .border-zinc-800,
+html.light .border-zinc-800\/80,
+html.light .border-zinc-800\/70 {
+  border-color: #e2e8f0 !important;
+}
+
+html.light .text-white,
+html.light .text-zinc-100,
+html.light .text-zinc-200 {
+  color: #0f172a !important;
+}
+
+html.light .text-zinc-400,
+html.light .text-zinc-500 {
+  color: #64748b !important;
+}

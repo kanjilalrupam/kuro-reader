@@ -11,6 +11,7 @@ import {
 import { RefreshCw, Sparkles } from "lucide-react-native";
 import { getMangaDetails } from "../sources/unified";
 import { useLibrary } from "../storage/store";
+import { useTheme } from "../theme";
 import type { Chapter, MangaItem } from "../types";
 
 interface UpdateItem {
@@ -24,6 +25,7 @@ interface Props {
 
 export function UpdatesScreen({ onOpenReader }: Props) {
   const { list, loaded } = useLibrary();
+  const { colors } = useTheme();
   const [updates, setUpdates] = useState<UpdateItem[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -73,14 +75,14 @@ export function UpdatesScreen({ onOpenReader }: Props) {
   }, [loaded, list.length, refresh]);
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.bg }]}>
       <View style={styles.header}>
         <View style={styles.titleRow}>
           <Sparkles size={22} color="#818cf8" />
-          <Text style={styles.title}>Updates</Text>
+          <Text style={[styles.title, { color: colors.text }]}>Updates</Text>
         </View>
-        <TouchableOpacity onPress={refresh} style={styles.refreshBtn}>
-          <RefreshCw size={16} color="#e4e4e7" />
+        <TouchableOpacity onPress={refresh} style={[styles.refreshBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <RefreshCw size={16} color={colors.text} />
         </TouchableOpacity>
       </View>
 
@@ -102,7 +104,7 @@ export function UpdatesScreen({ onOpenReader }: Props) {
           renderItem={({ item }) => (
             <TouchableOpacity
               onPress={() => onOpenReader(item.manga, item.chapter)}
-              style={styles.row}
+              style={[styles.row, { backgroundColor: colors.surface, borderColor: colors.border }]}
             >
               <Image
                 source={{
@@ -112,7 +114,7 @@ export function UpdatesScreen({ onOpenReader }: Props) {
                 style={styles.thumb}
               />
               <View style={styles.meta}>
-                <Text numberOfLines={1} style={styles.mangaTitle}>
+                <Text numberOfLines={1} style={[styles.mangaTitle, { color: colors.text }]}>
                   {item.manga.title}
                 </Text>
                 <Text numberOfLines={1} style={styles.chTitle}>
