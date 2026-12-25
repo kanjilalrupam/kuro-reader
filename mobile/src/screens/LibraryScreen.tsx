@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  FlatList,
+  Dimensions,
+  Image,
   ScrollView,
   StyleSheet,
   Text,
@@ -8,8 +9,15 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { BookMarked, Compass, Search } from "lucide-react-native";
-import { MangaCard } from "../components/MangaCard";
+import {
+  BookMarked,
+  ChevronRight,
+  Compass,
+  Plus,
+  Search,
+  X,
+} from "lucide-react-native";
+import { browseUnified } from "../sources/unified";
 import { useLibrary } from "../storage/store";
 import type { LibraryCategory, MangaItem } from "../types";
 
@@ -22,15 +30,97 @@ const CATEGORIES: Array<"All" | LibraryCategory> = [
   "Dropped",
 ];
 
+const SCREEN_W = Dimensions.get("window").width;
+const COL2_WIDTH = Math.floor((SCREEN_W - 40) / 2);
+
 interface Props {
   onOpenManga: (manga: MangaItem) => void;
   onGoBrowse: () => void;
 }
 
+function EditorialCard({
+  manga,
+  leftMeta,
+  rightMeta,
+  topBadge,
+  onPress,
+  onQuickAdd,
+  isSaved,
+}: {
+  manga: MangaItem;
+  leftMeta: string;
+  rightMeta?: string;
+  topBadge?: string;
+  onPress: () => void;
+  onQuickAdd?: () => void;
+  isSaved?: boolean;
+}) {
+  return (
+    <TouchableOpacity
+      activeOpacity={0.82}
+      onPress={onPress}
+      style={styles.card}
+    >
+      <View style={styles.coverWrap}>
+        {manga.coverUrl ? (
+          <Image
+            source={{ uri: manga.coverUrl, headers: manga.coverHeaders }}
+            style={styles.cover}
+            resizeMode="cover"
+          />
+        ) : (
+          <View style={styles.noCover}>
+            <Text style={styles.noCoverText}>No Cover</Text>
+          </View>
+        )}
+
+        {topBadge && (
+          <View style={styles.rankPill}>
+            <Text style={styles.rankText}>{topBadge}</Text>
+          </View>
+        )}
+
+        {onQuickAdd && !isSaved && (
+          <TouchableOpacity
+            onPress={onQuickAdd}
+            style={styles.plusBtn}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Plus size={14} color="#ffffff" />
+          </TouchableOpacity>
+        )}
+      </View>
+
+      <View style={styles.metaRow}>
+        <Text numberOfLines={1} style={styles.leftMeta}>
+          {leftMeta}
+        </Text>
+        {rightMeta && (
+          <Text numberOfLines={1} style={styles.rightMeta}>
+            {rightMeta}
+          </Text>
+        )}
+      </View>
+
+      <Text numberOfLines={2} style={styles.cardTitle}>
+        {manga.title}
+      </Text>
+    </TouchableOpacity>
+  );
+}
+
 export function LibraryScreen({ onOpenManga, onGoBrowse }: Props) {
-  const { list } = useLibrary();
+  const { list, entries, addOrUpdateManga } = useLibrary();
   const [category, setCategory] = useState<"All" | LibraryCategory>("All");
   const [filter, setFilter] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [popular, setPopular] = useState<MangaItem[]>([]);
+
+  useEffect(() => {
+    browseUnified({ mode: "popular", format: "all", page: 1 })
+      .then((res) => setPopular(res.items.slice(0, 8)))
+      .catch(() => {});
+  }, []);
 
   const filtered = useMemo(() => {
     return list.filter((entry) => {
@@ -46,28 +136,51 @@ export function LibraryScreen({ onOpenManga, onGoBrowse }: Props) {
   }, [list, category, filter]);
 
   return (
-    <View style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.titleRow}>
-          <BookMarked size={22} color="#818cf8" />
-          <Text style={styles.title}>Library</Text>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.scrollContent}
+      showsVerticalScrollIndicator={false}
+    >
+      {/* Clean Top Bar */}
+      <View style={styles.topBar}>
+        <View style={styles.brandRow}>
+          <BookMarked size={20} color="#818cf8" />
+          <Text style={styles.brandTitle}>Library</Text>
         </View>
+
+        <TouchableOpacity
+          onPress={() => {
+            setSearchOpen((v) => !v);
+            if (searchOpen) setFilter("");
+          }}
+          style={styles.iconBtn}
+        >
+          {searchOpen ? (
+            <X size={18} color="#e4e4e7" />
+          ) : (
+            <Search size={18} color="#e4e4e7" />
+          )}
+        </TouchableOpacity>
+      </View>
+
+      {searchOpen && (
         <View style={styles.searchWrap}>
-          <Search size={16} color="#71717a" />
+          <Search size={15} color="#71717a" />
           <TextInput
             value={filter}
             onChangeText={setFilter}
-            placeholder="Filter library..."
+            placeholder="Filter your library..."
             placeholderTextColor="#71717a"
+            autoFocus
             style={styles.searchInput}
           />
         </View>
-      </View>
+      )}
 
+      {/* Category Filter Pills */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        style={styles.catBar}
         contentContainerStyle={styles.catContent}
       >
         {CATEGORIES.map((c) => (
@@ -77,10 +190,7 @@ export function LibraryScreen({ onOpenManga, onGoBrowse }: Props) {
             style={[styles.catPill, category === c && styles.catPillActive]}
           >
             <Text
-              style={[
-                styles.catText,
-                category === c && styles.catTextActive,
-              ]}
+              style={[styles.catText, category === c && styles.catTextActive]}
             >
               {c}
             </Text>
@@ -88,62 +198,117 @@ export function LibraryScreen({ onOpenManga, onGoBrowse }: Props) {
         ))}
       </ScrollView>
 
+      {/* Saved Series Section */}
+      <View style={styles.sectionHeader}>
+        <Text style={styles.sectionTitle}>Your Collection</Text>
+        <Text style={styles.sectionCount}>{filtered.length} titles</Text>
+      </View>
+
       {filtered.length === 0 ? (
-        <View style={styles.empty}>
+        <View style={styles.emptyBox}>
           <Text style={styles.emptyTitle}>
-            {list.length === 0 ? "Your library is empty" : "No matches found"}
+            {list.length === 0 ? "No saved series yet" : "No matches found"}
           </Text>
           <Text style={styles.emptySub}>
-            Explore the unified catalog to add Manga and Manhwa to your library.
+            Tap + on any popular title below or explore the full catalog.
           </Text>
           <TouchableOpacity onPress={onGoBrowse} style={styles.cta}>
-            <Compass size={16} color="#ffffff" />
-            <Text style={styles.ctaText}>Browse Catalog</Text>
+            <Compass size={15} color="#ffffff" />
+            <Text style={styles.ctaText}>Explore Catalog</Text>
           </TouchableOpacity>
         </View>
       ) : (
-        <FlatList
-          data={filtered}
-          numColumns={3}
-          keyExtractor={(item) => `${item.manga.sourceId}:${item.manga.id}`}
-          contentContainerStyle={styles.grid}
-          renderItem={({ item }) => (
-            <MangaCard
-              manga={item.manga}
-              onPress={() => onOpenManga(item.manga)}
-              subtitle={
-                item.lastReadChapterTitle ??
-                `${item.readChapterIds.length} read`
+        <View style={styles.twoColGrid}>
+          {filtered.map((entry, idx) => (
+            <EditorialCard
+              key={`${entry.manga.sourceId}:${entry.manga.id}`}
+              manga={entry.manga}
+              topBadge={`#${idx + 1}`}
+              leftMeta={
+                entry.lastReadChapterTitle ??
+                `${entry.readChapterIds.length} read`
               }
+              rightMeta={entry.category}
+              onPress={() => onOpenManga(entry.manga)}
             />
-          )}
-        />
+          ))}
+        </View>
       )}
-    </View>
+
+      {/* Popular Shelf (2-column Comix-style section) */}
+      {popular.length > 0 && (
+        <>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Most Recent Popular</Text>
+            <TouchableOpacity onPress={onGoBrowse} style={styles.seeAllBtn}>
+              <Text style={styles.seeAllText}>Browse all</Text>
+              <ChevronRight size={14} color="#818cf8" />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.twoColGrid}>
+            {popular.map((item, idx) => {
+              const saved = Boolean(entries[`${item.sourceId}:${item.id}`]);
+              return (
+                <EditorialCard
+                  key={`${item.sourceId}:${item.id}`}
+                  manga={item}
+                  topBadge={`#${idx + 1}`}
+                  leftMeta={item.isWebtoon ? "Webtoon" : "Manga"}
+                  rightMeta={item.status ?? "Ongoing"}
+                  isSaved={saved}
+                  onQuickAdd={() => void addOrUpdateManga(item, "Reading")}
+                  onPress={() => onOpenManga(item)}
+                />
+              );
+            })}
+          </View>
+        </>
+      )}
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#09090b" },
-  header: { paddingHorizontal: 14, paddingTop: 10, gap: 10 },
-  titleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  title: { color: "#ffffff", fontSize: 22, fontWeight: "700" },
+  scrollContent: { paddingBottom: 28 },
+  topBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 8,
+  },
+  brandRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  brandTitle: { color: "#ffffff", fontSize: 22, fontWeight: "700" },
+  iconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: "#18181b",
+    borderWidth: 1,
+    borderColor: "#27272a",
+    alignItems: "center",
+    justifyContent: "center",
+  },
   searchWrap: {
+    marginHorizontal: 14,
+    marginBottom: 10,
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "#18181b",
     borderRadius: 10,
     borderWidth: 1,
     borderColor: "#27272a",
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     height: 40,
     gap: 8,
   },
   searchInput: { flex: 1, color: "#f4f4f5", fontSize: 14 },
-  catBar: { maxHeight: 46, marginTop: 10 },
-  catContent: { paddingHorizontal: 14, gap: 8, alignItems: "center" },
+  catContent: { paddingHorizontal: 14, paddingVertical: 6, gap: 8 },
   catPill: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 13,
     paddingVertical: 6,
     borderRadius: 999,
     backgroundColor: "#18181b",
@@ -153,25 +318,96 @@ const styles = StyleSheet.create({
   catPillActive: { backgroundColor: "#4f46e5", borderColor: "#6366f1" },
   catText: { color: "#a1a1aa", fontSize: 12, fontWeight: "600" },
   catTextActive: { color: "#ffffff" },
-  grid: { padding: 10, paddingBottom: 24 },
-  empty: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 32,
-    gap: 10,
-  },
-  emptyTitle: { color: "#ffffff", fontSize: 17, fontWeight: "700" },
-  emptySub: { color: "#71717a", fontSize: 13, textAlign: "center" },
-  cta: {
-    marginTop: 8,
+  sectionHeader: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    backgroundColor: "#4f46e5",
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-    borderRadius: 12,
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    marginTop: 16,
+    marginBottom: 10,
   },
-  ctaText: { color: "#ffffff", fontSize: 14, fontWeight: "600" },
+  sectionTitle: { color: "#ffffff", fontSize: 16, fontWeight: "700" },
+  sectionCount: { color: "#71717a", fontSize: 12, fontWeight: "600" },
+  seeAllBtn: { flexDirection: "row", alignItems: "center", gap: 2 },
+  seeAllText: { color: "#818cf8", fontSize: 12, fontWeight: "600" },
+  twoColGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    paddingHorizontal: 14,
+    gap: 12,
+  },
+  card: {
+    width: COL2_WIDTH,
+    marginBottom: 8,
+  },
+  coverWrap: {
+    width: "100%",
+    aspectRatio: 3 / 4.2,
+    borderRadius: 12,
+    overflow: "hidden",
+    backgroundColor: "#18181b",
+  },
+  cover: { width: "100%", height: "100%" },
+  noCover: { flex: 1, alignItems: "center", justifyContent: "center" },
+  noCoverText: { color: "#52525b", fontSize: 12 },
+  rankPill: {
+    position: "absolute",
+    top: 8,
+    left: 8,
+    backgroundColor: "rgba(9,9,11,0.78)",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  rankText: { color: "#ffffff", fontSize: 11, fontWeight: "700" },
+  plusBtn: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: "rgba(9,9,11,0.78)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  metaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 7,
+    gap: 6,
+  },
+  leftMeta: { flex: 1, color: "#a1a1aa", fontSize: 11, fontWeight: "500" },
+  rightMeta: { color: "#71717a", fontSize: 11, textTransform: "capitalize" },
+  cardTitle: {
+    color: "#f4f4f5",
+    fontSize: 13,
+    fontWeight: "600",
+    lineHeight: 17,
+    marginTop: 3,
+  },
+  emptyBox: {
+    marginHorizontal: 14,
+    padding: 20,
+    borderRadius: 14,
+    backgroundColor: "#18181b",
+    borderWidth: 1,
+    borderColor: "#27272a",
+    alignItems: "center",
+    gap: 8,
+  },
+  emptyTitle: { color: "#ffffff", fontSize: 15, fontWeight: "700" },
+  emptySub: { color: "#71717a", fontSize: 12, textAlign: "center" },
+  cta: {
+    marginTop: 4,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#4f46e5",
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  ctaText: { color: "#ffffff", fontSize: 13, fontWeight: "600" },
 });
