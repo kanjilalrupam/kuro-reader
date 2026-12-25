@@ -9,6 +9,13 @@ import type {
 } from "../types";
 import { type MangaSource, normalizeStatus, proxyImageUrl } from "./base";
 
+export function getSuwayomiHeaders(): Record<string, string> {
+  const user = process.env.SUWAYOMI_USER;
+  const pass = process.env.SUWAYOMI_PASS;
+  if (!user || !pass) return {};
+  const token = Buffer.from(`${user}:${pass}`).toString("base64");
+  return { Authorization: `Basic ${token}` };
+}
 export function getSuwayomiBaseUrl(): string {
   return (process.env.SUWAYOMI_URL || "http://127.0.0.1:4567").replace(
     /\/+$/,
@@ -84,6 +91,7 @@ export class SuwayomiSource implements MangaSource {
     let sources: SuwayomiSourceItem[] = [];
     try {
       const res = await fetch(`${baseUrl}/api/v1/source/list`, {
+        headers: getSuwayomiHeaders(),
         signal: AbortSignal.timeout(1500),
         cache: "no-store",
       });
@@ -130,6 +138,7 @@ export class SuwayomiSource implements MangaSource {
           }
 
           const r = await fetch(endpoint, {
+            headers: getSuwayomiHeaders(),
             signal: AbortSignal.timeout(5000),
             cache: "no-store",
           });

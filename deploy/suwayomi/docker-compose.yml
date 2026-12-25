@@ -1,0 +1,11 @@
+services:
+  suwayomi:
+    image: ghcr.io/suwayomi/suwayomi-server:stable
+    container_name: suwayomi
+    restart: unless-stopped
+    ports:
+      - "4567:4567"
+    environment:
+      - TZ=UTC
+    volumes:
+      - ./suwayomi-data:/home/suwayomi/.local/share/Tachidesk

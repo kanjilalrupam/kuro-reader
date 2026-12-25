@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getSuwayomiHeaders } from "@/lib/sources/suwayomi";
 
 function isDisallowedHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
