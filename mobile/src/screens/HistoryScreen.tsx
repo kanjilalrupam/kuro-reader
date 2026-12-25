@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { Clock, Play, Search, Trash2 } from "lucide-react-native";
 import {
+  applyCachedAniList,
   enrichWithAniList,
   fetchAniListUserMangaList,
   type AniListListEntry,

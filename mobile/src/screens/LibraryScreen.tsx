@@ -19,7 +19,7 @@ import {
   Sun,
   X,
 } from "lucide-react-native";
-import { enrichWithAniList } from "../sources/anilist";
+import { applyCachedAniList, enrichWithAniList } from "../sources/anilist";
 import { browseUnified } from "../sources/unified";
 import { useLibrary } from "../storage/store";
 import { useTheme } from "../theme";
@@ -124,13 +124,16 @@ export function LibraryScreen({ onOpenManga, onGoBrowse }: Props) {
   const [enrichedMap, setEnrichedMap] = useState<Record<string, MangaItem>>({});
 
   useEffect(() => {
-    if (list.length === 0) return;
+    const need = list.map((e) => e.manga).filter((m) => m.sourceId !== "anilist");
+    if (need.length === 0) return;
     let active = true;
-    void enrichWithAniList(list.map((e) => e.manga), 48).then((res) => {
+    void enrichWithAniList(need, 48).then((res) => {
       if (!active) return;
-      const next: Record<string, MangaItem> = {};
-      for (const m of res) next[`${m.sourceId}:${m.id}`] = m;
-      setEnrichedMap(next);
+      setEnrichedMap((prev) => {
+        const next = { ...prev };
+        for (const m of res) next[`${m.sourceId}:${m.id}`] = m;
+        return next;
+      });
     });
     return () => { active = false; };
   }, [list]);
@@ -143,7 +146,8 @@ export function LibraryScreen({ onOpenManga, onGoBrowse }: Props) {
 
   const filtered = useMemo(() => {
     return list.map((entry) => {
-      const enriched = enrichedMap[`${entry.manga.sourceId}:${entry.manga.id}`];
+      if (entry.manga.sourceId === "anilist") return entry;
+      const enriched = enrichedMap[`${entry.manga.sourceId}:${entry.manga.id}`] ?? applyCachedAniList([entry.manga])[0];
       return enriched ? { ...entry, manga: enriched } : entry;
     }).filter((entry) => {
       if (category !== "All" && entry.category !== category) return false;

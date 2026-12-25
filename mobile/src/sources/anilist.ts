@@ -638,3 +638,18 @@ export async function fetchAniListById(mediaId: number): Promise<AniListMangaInf
     return null;
   }
 }
+export function applyCachedAniList<
+  T extends { title: string; coverUrl: string; coverHeaders?: Record<string, string> }
+>(items: T[]): T[] {
+  return items.map((item) => {
+    const search = cleanTitle(item.title);
+    const info = search ? cache.get(search.toLowerCase()) : null;
+    if (!info) return item;
+    return {
+      ...item,
+      title: info.title || item.title,
+      coverUrl: info.coverUrl || item.coverUrl,
+      coverHeaders: info.coverUrl ? undefined : item.coverHeaders,
+    };
+  });
+}
