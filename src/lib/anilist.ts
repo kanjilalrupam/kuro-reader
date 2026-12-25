@@ -390,3 +390,148 @@ export async function updateAniListProgress(params: {
     return false;
   }
 }
+export interface AniListListEntry {
+  mediaId: number;
+  title: string;
+  coverUrl: string;
+  progress: number;
+  totalChapters: number | null;
+  status: "CURRENT" | "COMPLETED" | "PLANNING" | "PAUSED" | "DROPPED" | "REPEATING" | string;
+  updatedAt: number;
+  siteUrl: string;
+}
+
+const USER_LIST_QUERY = `
+query {
+  Viewer {
+    id
+    mediaListOptions {
+      mangaList {
+        sectionOrder
+      }
+    }
+  }
+}
+`;
+
+const MEDIA_COLLECTION_QUERY = `
+query ($userId: Int) {
+  MediaListCollection(userId: $userId, type: MANGA) {
+    lists {
+      entries {
+        status
+        progress
+        updatedAt
+        media {
+          id
+          title {
+            english
+            romaji
+          }
+          coverImage {
+            extraLarge
+            large
+          }
+          chapters
+          siteUrl
+        }
+      }
+    }
+  }
+}
+`;
+
+let userListCache: { token: string; at: number; items: AniListListEntry[] } | null = null;
+
+export async function fetchAniListUserMangaList(
+  token: string,
+  force = false
+): Promise<AniListListEntry[]> {
+  if (!token) return [];
+  if (
+    !force &&
+    userListCache &&
+    userListCache.token === token &&
+    Date.now() - userListCache.at < 2 * 60 * 1000
+  ) {
+    return userListCache.items;
+  }
+
+  try {
+    const vRes = await fetch(ANILIST_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ query: USER_LIST_QUERY }),
+    });
+    if (!vRes.ok) return [];
+    const vJson = (await vRes.json()) as {
+      data?: { Viewer?: { id?: number } };
+    };
+    const userId = vJson.data?.Viewer?.id;
+    if (!userId) return [];
+
+    const cRes = await fetch(ANILIST_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        query: MEDIA_COLLECTION_QUERY,
+        variables: { userId },
+      }),
+    });
+    if (!cRes.ok) return [];
+    const cJson = (await cRes.json()) as {
+      data?: {
+        MediaListCollection?: {
+          lists?: Array<{
+            entries?: Array<{
+              status?: string;
+              progress?: number;
+              updatedAt?: number;
+              media?: {
+                id: number;
+                title?: { english?: string; romaji?: string };
+                coverImage?: { extraLarge?: string; large?: string };
+                chapters?: number | null;
+                siteUrl?: string;
+              };
+            }>;
+          }>;
+        };
+      };
+    };
+
+    const seen = new Set<number>();
+    const items: AniListListEntry[] = [];
+    for (const list of cJson.data?.MediaListCollection?.lists ?? []) {
+      for (const e of list.entries ?? []) {
+        const m = e.media;
+        if (!m || seen.has(m.id)) continue;
+        seen.add(m.id);
+        items.push({
+          mediaId: m.id,
+          title: m.title?.english || m.title?.romaji || "Untitled",
+          coverUrl: m.coverImage?.extraLarge || m.coverImage?.large || "",
+          progress: e.progress ?? 0,
+          totalChapters: m.chapters ?? null,
+          status: e.status ?? "CURRENT",
+          updatedAt: (e.updatedAt ?? 0) * 1000,
+          siteUrl: m.siteUrl || `https://anilist.co/manga/${m.id}`,
+        });
+      }
+    }
+
+    items.sort((a, b) => b.updatedAt - a.updatedAt);
+    userListCache = { token, at: Date.now(), items };
+    return items;
+  } catch {
+    return [];
+  }
+}

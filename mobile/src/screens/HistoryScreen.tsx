@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
+  ActivityIndicator,
   FlatList,
   Image,
   StyleSheet,
@@ -7,30 +8,52 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { Clock, Play, Trash2 } from "lucide-react-native";
-import { enrichWithAniList } from "../sources/anilist";
-import { useHistory } from "../storage/store";
+import { Clock, Play, Search, Trash2 } from "lucide-react-native";
+import {
+  enrichWithAniList,
+  fetchAniListUserMangaList,
+  type AniListListEntry,
+} from "../sources/anilist";
+import { browseUnified } from "../sources/unified";
+import { useAniListAuth, useHistory } from "../storage/store";
 import { useTheme } from "../theme";
-import type { Chapter, MangaItem } from "../types";
+import type { Chapter, HistoryEntry, MangaItem } from "../types";
 
 interface Props {
   onOpenReader: (manga: MangaItem, chapter: Chapter) => void;
+  onOpenManga?: (manga: MangaItem) => void;
 }
 
-export function HistoryScreen({ onOpenReader }: Props) {
+type MergedHistoryItem =
+  | { kind: "local"; entry: HistoryEntry; aniList?: AniListListEntry }
+  | { kind: "anilist"; aniList: AniListListEntry };
+
+function normTitle(t: string): string {
+  return t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+export function HistoryScreen({ onOpenReader, onOpenManga }: Props) {
   const { items, clearHistory } = useHistory();
-  const [enriched, setEnriched] = useState(items);
+  const { aniListSession } = useAniListAuth();
+  const { colors } = useTheme();
+  const [enrichedLocal, setEnrichedLocal] = useState(items);
+  const [aniListItems, setAniListItems] = useState<AniListListEntry[]>([]);
+  const [openingTitle, setOpeningTitle] = useState<string | null>(null);
 
   useEffect(() => {
-    setEnriched(items);
+    setEnrichedLocal(items);
     if (items.length === 0) return;
     let active = true;
     void enrichWithAniList(
-      items.map((h) => ({ title: h.mangaTitle, coverUrl: h.coverUrl, coverHeaders: h.coverHeaders })),
+      items.map((h) => ({
+        title: h.mangaTitle,
+        coverUrl: h.coverUrl,
+        coverHeaders: h.coverHeaders,
+      })),
       48
     ).then((res) => {
       if (!active) return;
-      setEnriched(
+      setEnrichedLocal(
         items.map((h, i) => ({
           ...h,
           mangaTitle: res[i]?.title || h.mangaTitle,
@@ -39,9 +62,70 @@ export function HistoryScreen({ onOpenReader }: Props) {
         }))
       );
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [items]);
-  const { colors } = useTheme();
+
+  useEffect(() => {
+    if (!aniListSession?.token) {
+      setAniListItems([]);
+      return;
+    }
+    let active = true;
+    void fetchAniListUserMangaList(aniListSession.token).then((list) => {
+      if (active) setAniListItems(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [aniListSession?.token]);
+
+  const merged = useMemo<MergedHistoryItem[]>(() => {
+    const aniByTitle = new Map<string, AniListListEntry>();
+    for (const a of aniListItems) {
+      aniByTitle.set(normTitle(a.title), a);
+    }
+
+    const usedAni = new Set<number>();
+    const out: MergedHistoryItem[] = enrichedLocal.map((entry) => {
+      const match = aniByTitle.get(normTitle(entry.mangaTitle));
+      if (match) usedAni.add(match.mediaId);
+      return { kind: "local", entry, aniList: match };
+    });
+
+    for (const a of aniListItems) {
+      if (usedAni.has(a.mediaId)) continue;
+      out.push({ kind: "anilist", aniList: a });
+    }
+
+    return out;
+  }, [enrichedLocal, aniListItems]);
+
+  async function handleOpenAniListEntry(entry: AniListListEntry) {
+    if (!onOpenManga) return;
+    setOpeningTitle(entry.title);
+    try {
+      const res = await browseUnified({
+        mode: "search",
+        format: "all",
+        query: entry.title,
+        page: 1,
+      });
+      const nTarget = normTitle(entry.title);
+      const match =
+        res.items.find((it) => normTitle(it.title) === nTarget) ?? res.items[0];
+      if (match) {
+        onOpenManga({
+          ...match,
+          title: entry.title,
+          coverUrl: entry.coverUrl || match.coverUrl,
+        });
+      }
+    } finally {
+      setOpeningTitle(null);
+    }
+  }
 
   return (
     <View style={[styles.container, { backgroundColor: colors.bg }]}>
@@ -49,6 +133,11 @@ export function HistoryScreen({ onOpenReader }: Props) {
         <View style={styles.titleRow}>
           <Clock size={22} color="#818cf8" />
           <Text style={[styles.title, { color: colors.text }]}>History</Text>
+          {aniListItems.length > 0 && (
+            <View style={styles.aniSyncPill}>
+              <Text style={styles.aniSyncText}>AniList Synced</Text>
+            </View>
+          )}
         </View>
         {items.length > 0 && (
           <TouchableOpacity onPress={clearHistory} style={styles.clearBtn}>
@@ -58,77 +147,157 @@ export function HistoryScreen({ onOpenReader }: Props) {
         )}
       </View>
 
-      {items.length === 0 ? (
+      {merged.length === 0 ? (
         <View style={styles.center}>
           <Text style={styles.empty}>
-            No reading history yet. Open any chapter to start!
+            No reading history yet. Open any chapter or connect AniList to sync!
           </Text>
         </View>
       ) : (
         <FlatList
-          data={enriched}
-          keyExtractor={(item) => item.id}
+          data={merged}
+          keyExtractor={(item) =>
+            item.kind === "local"
+              ? `local:${item.entry.id}`
+              : `anilist:${item.aniList.mediaId}`
+          }
           contentContainerStyle={styles.list}
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              onPress={() =>
-                onOpenReader(
-                  {
-                    id: item.mangaId,
-                    sourceId: item.sourceId,
-                    title: item.mangaTitle,
-                    coverUrl: item.coverUrl,
-                    coverHeaders: item.coverHeaders,
-                  },
-                  {
-                    id: item.chapterId,
-                    mangaId: item.mangaId,
-                    sourceId: item.sourceId,
-                    title: item.chapterTitle,
-                    chapterNumber: null,
-                    lang: "en",
+          renderItem={({ item }) => {
+            if (item.kind === "local") {
+              const e = item.entry;
+              const pct =
+                e.totalPages > 0 ? Math.round((e.page / e.totalPages) * 100) : 0;
+              return (
+                <TouchableOpacity
+                  onPress={() =>
+                    onOpenReader(
+                      {
+                        id: e.mangaId,
+                        sourceId: e.sourceId,
+                        title: e.mangaTitle,
+                        coverUrl: e.coverUrl,
+                        coverHeaders: e.coverHeaders,
+                      },
+                      {
+                        id: e.chapterId,
+                        mangaId: e.mangaId,
+                        sourceId: e.sourceId,
+                        title: e.chapterTitle,
+                        chapterNumber: null,
+                        lang: "en",
+                      }
+                    )
                   }
-                )
-              }
-              style={[styles.row, { backgroundColor: colors.surface, borderColor: colors.border }]}
-            >
-              <Image
-                source={{ uri: item.coverUrl, headers: item.coverHeaders }}
-                style={styles.thumb}
-              />
-              <View style={styles.meta}>
-                <Text numberOfLines={1} style={[styles.mangaTitle, { color: colors.text }]}>
-                  {item.mangaTitle}
-                </Text>
-                <Text numberOfLines={1} style={styles.chTitle}>
-                  {item.chapterTitle}
-                </Text>
-                <View style={{ gap: 4 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                    <Text style={styles.progress}>
-                      Page {item.page} / {item.totalPages}
+                  style={[
+                    styles.row,
+                    { backgroundColor: colors.surface, borderColor: colors.border },
+                  ]}
+                >
+                  <Image
+                    source={{ uri: e.coverUrl, headers: e.coverHeaders }}
+                    style={styles.thumb}
+                  />
+                  <View style={styles.meta}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.mangaTitle, { color: colors.text }]}
+                    >
+                      {e.mangaTitle}
                     </Text>
-                    <Text style={styles.pctText}>
-                      {item.totalPages > 0 ? Math.round((item.page / item.totalPages) * 100) : 0}%
+                    <Text numberOfLines={1} style={styles.chTitle}>
+                      {e.chapterTitle}
+                      {item.aniList ? ` • AniList Ch. ${item.aniList.progress}` : ""}
                     </Text>
+                    <View style={{ gap: 4 }}>
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                        }}
+                      >
+                        <Text style={styles.progress}>
+                          Page {e.page} / {e.totalPages}
+                        </Text>
+                        <Text style={styles.pctText}>{pct}%</Text>
+                      </View>
+                      <View style={styles.barTrack}>
+                        <View
+                          style={[
+                            styles.barFill,
+                            { width: `${Math.min(100, pct)}%` },
+                          ]}
+                        />
+                      </View>
+                    </View>
                   </View>
-                  <View style={styles.barTrack}>
+                  <View style={styles.playBtn}>
+                    <Play size={15} color="#ffffff" />
+                  </View>
+                </TouchableOpacity>
+              );
+            }
+
+            const a = item.aniList;
+            const total = a.totalChapters;
+            const pct =
+              total && total > 0
+                ? Math.min(100, Math.round((a.progress / total) * 100))
+                : a.status === "COMPLETED"
+                ? 100
+                : 0;
+            const isOpening = openingTitle === a.title;
+
+            return (
+              <TouchableOpacity
+                onPress={() => void handleOpenAniListEntry(a)}
+                style={[
+                  styles.row,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
+              >
+                <Image source={{ uri: a.coverUrl }} style={styles.thumb} />
+                <View style={styles.meta}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.mangaTitle, { color: colors.text }]}
+                  >
+                    {a.title}
+                  </Text>
+                  <Text numberOfLines={1} style={styles.chTitle}>
+                    AniList • {a.status}
+                  </Text>
+                  <View style={{ gap: 4 }}>
                     <View
-                      style={[
-                        styles.barFill,
-                        {
-                          width: `${item.totalPages > 0 ? Math.min(100, Math.round((item.page / item.totalPages) * 100)) : 0}%`,
-                        },
-                      ]}
-                    />
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                      }}
+                    >
+                      <Text style={styles.progress}>
+                        Ch. {a.progress}
+                        {total ? ` / ${total}` : ""}
+                      </Text>
+                      {pct > 0 && <Text style={styles.pctText}>{pct}%</Text>}
+                    </View>
+                    {pct > 0 && (
+                      <View style={styles.barTrack}>
+                        <View style={[styles.barFill, { width: `${pct}%` }]} />
+                      </View>
+                    )}
                   </View>
                 </View>
-              </View>
-              <View style={styles.playBtn}>
-                <Play size={15} color="#ffffff" />
-              </View>
-            </TouchableOpacity>
-          )}
+                <View style={[styles.playBtn, { backgroundColor: "#0284c7" }]}>
+                  {isOpening ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <Search size={15} color="#ffffff" />
+                  )}
+                </View>
+              </TouchableOpacity>
+            );
+          }}
         />
       )}
     </View>
@@ -147,16 +316,23 @@ const styles = StyleSheet.create({
   },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   title: { color: "#ffffff", fontSize: 22, fontWeight: "700" },
+  aniSyncPill: {
+    backgroundColor: "rgba(2,132,199,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(56,189,248,0.35)",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  aniSyncText: { color: "#38bdf8", fontSize: 10, fontWeight: "700" },
   clearBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 10,
+    borderRadius: 8,
     backgroundColor: "rgba(239,68,68,0.12)",
-    borderWidth: 1,
-    borderColor: "rgba(239,68,68,0.3)",
   },
   clearText: { color: "#fca5a5", fontSize: 12, fontWeight: "600" },
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
@@ -178,7 +354,12 @@ const styles = StyleSheet.create({
   chTitle: { color: "#a1a1aa", fontSize: 12 },
   progress: { color: "#71717a", fontSize: 11 },
   pctText: { color: "#818cf8", fontSize: 11, fontWeight: "700" },
-  barTrack: { height: 3, borderRadius: 999, backgroundColor: "rgba(129,140,248,0.18)", overflow: "hidden" },
+  barTrack: {
+    height: 3,
+    borderRadius: 999,
+    backgroundColor: "rgba(129,140,248,0.18)",
+    overflow: "hidden",
+  },
   barFill: { height: 3, borderRadius: 999, backgroundColor: "#6366f1" },
   playBtn: {
     width: 34,

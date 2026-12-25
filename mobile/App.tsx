@@ -116,6 +116,7 @@ function AppInner() {
                   onOpenReader={(manga, chapter) =>
                     setReaderState({ manga, chapter })
                   }
+                  onOpenManga={(m) => setSelectedManga(m)}
                 />
               )}
               {tab === "account" && <AccountScreen />}
