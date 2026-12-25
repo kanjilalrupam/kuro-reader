@@ -7,5 +7,6 @@ services:
       - "4567:4567"
     environment:
       - TZ=UTC
+      - JAVA_OPTS=-Xms128m -Xmx512m
     volumes:
       - ./suwayomi-data:/home/suwayomi/.local/share/Tachidesk
