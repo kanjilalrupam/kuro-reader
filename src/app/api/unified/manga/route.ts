@@ -92,6 +92,7 @@ export async function GET(req: NextRequest) {
     const candidateTitles = Array.from(
       new Set([
         ...(aniExtra?.title ? [aniExtra.title] : []),
+        ...(aniExtra?.romajiTitle ? [aniExtra.romajiTitle] : []),
         primaryDetails.title,
         ...(primaryDetails.altTitles ?? []),
         ...(aniExtra?.altTitles ?? []),

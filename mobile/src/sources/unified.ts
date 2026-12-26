@@ -274,30 +274,58 @@ export async function getMangaDetails(
     const ani = await fetchAniListInfo(data.title);
     const searchTitles = Array.from(
       new Set(
-        [ani?.title, data.title, ...(ani?.altTitles ?? [])]
+        [ani?.title, ani?.romajiTitle, data.title, ...(ani?.altTitles ?? [])]
           .filter((t): t is string => Boolean(t && t.trim().length > 1))
       )
-    ).slice(0, 2);
+    ).slice(0, 4);
 
     const normTargets = new Set(searchTitles.map((t) => normalizeTitle(t)));
-    const primaryQuery = searchTitles[0] || data.title;
     const isMdPrimary = sourceId.startsWith("mangadex");
 
-    const candidates = await Promise.allSettled([
-      sourceId !== "asurascans" ? browseAsura({ mode: "search", query: primaryQuery, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
-      sourceId !== "thunderscans" ? browseThunderScans({ mode: "search", query: primaryQuery, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
-      sourceId !== "weebcentral" ? browseWeebCentral({ mode: "search", query: primaryQuery, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
-      sourceId !== "webtoons" ? browseWebtoons({ mode: "search", query: primaryQuery, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
-      !isMdPrimary ? browseMangaDex({ sourceId: "mangadex", mode: "search", query: primaryQuery, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
+    const searchAndPick = async (
+      srcId: string,
+      fn: (q: string) => Promise<BrowseResult>
+    ): Promise<MangaItem | null> => {
+      for (const q of searchTitles.slice(0, 3)) {
+        try {
+          const res = await fn(q);
+          const match = res.items.find((it) => {
+            const n = normalizeTitle(it.title);
+            return (
+              normTargets.has(n) ||
+              Array.from(normTargets).some(
+                (t) => n.length > 3 && t.length > 3 && (n.includes(t) || t.includes(n))
+              )
+            );
+          });
+          if (match) return match;
+        } catch {
+          // try next title
+        }
+      }
+      return null;
+    };
+
+    const matchResults = await Promise.all([
+      sourceId !== "asurascans"
+        ? searchAndPick("asurascans", (q) => browseAsura({ mode: "search", query: q, page: 1 }))
+        : Promise.resolve(null),
+      sourceId !== "thunderscans"
+        ? searchAndPick("thunderscans", (q) => browseThunderScans({ mode: "search", query: q, page: 1 }))
+        : Promise.resolve(null),
+      sourceId !== "weebcentral"
+        ? searchAndPick("weebcentral", (q) => browseWeebCentral({ mode: "search", query: q, page: 1 }))
+        : Promise.resolve(null),
+      sourceId !== "webtoons"
+        ? searchAndPick("webtoons", (q) => browseWebtoons({ mode: "search", query: q, page: 1 }))
+        : Promise.resolve(null),
+      !isMdPrimary
+        ? searchAndPick("mangadex", (q) => browseMangaDex({ sourceId: "mangadex", mode: "search", query: q, page: 1 }))
+        : Promise.resolve(null),
     ]);
 
     await Promise.all(
-      candidates.map(async (cRes) => {
-        if (cRes.status !== "fulfilled") return;
-        const match = cRes.value.items.find((it) => {
-          const n = normalizeTitle(it.title);
-          return normTargets.has(n) || Array.from(normTargets).some((t) => (n.length > 3 && t.length > 3 && (n.includes(t) || t.includes(n))));
-        });
+      matchResults.map(async (match) => {
         if (!match) return;
         try {
           let altDetails: MangaDetails | null = null;
