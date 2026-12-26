@@ -31,10 +31,18 @@ export interface Chapter {
   publishedAt?: string;
 }
 
+export interface SourceVariant {
+  sourceId: string;
+  sourceName: string;
+  mangaId: string;
+  chapters: Chapter[];
+}
+
 export interface MangaDetails extends MangaItem {
   description: string;
   artist?: string;
   chapters: Chapter[];
+  sources?: SourceVariant[];
 }
 
 export interface PageItem {

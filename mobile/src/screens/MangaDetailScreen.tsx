@@ -20,6 +20,7 @@ import {
   Check,
   ExternalLink,
   Globe,
+  Layers,
   Tv,
   Trash2,
   X,
@@ -67,6 +68,7 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
   const [expandedDesc, setExpandedDesc] = useState(false);
   const [webViewOpen, setWebViewOpen] = useState(false);
   const [aniList, setAniList] = useState<AniListMangaInfo | null>(null);
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   
 
   const load = async (isRefresh = false) => {
@@ -76,6 +78,13 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
     try {
       const d = await getMangaDetails(manga.sourceId, manga.id);
       setDetails(d);
+      if (d.sources && d.sources.length > 0) {
+        setSelectedSourceId((prev) =>
+          prev && d.sources?.some((s) => s.sourceId === prev)
+            ? prev
+            : d.sources![0].sourceId
+        );
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load series");
     } finally {
@@ -103,14 +112,22 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
 
 
 
-  const sortedChapters = useMemo(() => {
+  const activeChapters = useMemo(() => {
     if (!details) return [];
-    return [...details.chapters].sort((a, b) => {
+    if (details.sources && details.sources.length > 0) {
+      const picked = details.sources.find((s) => s.sourceId === selectedSourceId) ?? details.sources[0];
+      return picked.chapters;
+    }
+    return details.chapters;
+  }, [details, selectedSourceId]);
+
+  const sortedChapters = useMemo(() => {
+    return [...activeChapters].sort((a, b) => {
       const na = a.chapterNumber ?? -1;
       const nb = b.chapterNumber ?? -1;
       return sortDesc ? nb - na : na - nb;
     });
-  }, [details, sortDesc]);
+  }, [activeChapters, sortDesc]);
 
   const readSet = useMemo(
     () => new Set(libraryEntry?.readChapterIds ?? []),
@@ -118,18 +135,18 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
   );
 
   const resumeChapter = useMemo(() => {
-    if (!details || details.chapters.length === 0) return null;
+    if (activeChapters.length === 0) return null;
     if (libraryEntry?.lastReadChapterId) {
-      const found = details.chapters.find(
+      const found = activeChapters.find(
         (c) => c.id === libraryEntry.lastReadChapterId
       );
       if (found) return found;
     }
-    const asc = [...details.chapters].sort(
+    const asc = [...activeChapters].sort(
       (a, b) => (a.chapterNumber ?? 0) - (b.chapterNumber ?? 0)
     );
     return asc.find((c) => !readSet.has(c.id)) ?? asc[0];
-  }, [details, libraryEntry, readSet]);
+  }, [activeChapters, libraryEntry, readSet]);
 
   return (
     <View style={styles.container}>
@@ -275,7 +292,7 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
                   {resumeChapter && (
                     <TouchableOpacity
                       onPress={() =>
-                        onOpenReader(details, resumeChapter, details.chapters)
+                        onOpenReader(details, resumeChapter, activeChapters)
                       }
                       style={styles.readBtn}
                     >
@@ -372,6 +389,47 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
                   </TouchableOpacity>
                 )}
 
+              {details.sources && details.sources.length > 0 && (
+                <View style={styles.sourcesSection}>
+                  <View style={styles.sourcesLabelRow}>
+                    <Layers size={14} color="#818cf8" />
+                    <Text style={styles.sourcesLabel}>
+                      Sources ({details.sources.length})
+                    </Text>
+                  </View>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.sourcesList}
+                  >
+                    {details.sources.map((src) => {
+                      const active =
+                        (selectedSourceId ?? details.sources![0].sourceId) ===
+                        src.sourceId;
+                      return (
+                        <TouchableOpacity
+                          key={`${src.sourceId}:${src.mangaId}`}
+                          onPress={() => setSelectedSourceId(src.sourceId)}
+                          style={[
+                            styles.sourceChip,
+                            active && styles.sourceChipActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.sourceChipText,
+                              active && styles.sourceChipTextActive,
+                            ]}
+                          >
+                            {src.sourceName} ({src.chapters.length})
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+              )}
+
               <View style={styles.chHeader}>
                   <Text style={styles.chCount}>
                     Chapters ({sortedChapters.length})
@@ -393,7 +451,7 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
             const isRead = readSet.has(item.id);
             return (
               <TouchableOpacity
-                onPress={() => onOpenReader(details, item, details.chapters)}
+                onPress={() => onOpenReader(details, item, activeChapters)}
                 style={styles.chRow}
               >
                 <View style={styles.chMeta}>
@@ -705,4 +763,26 @@ const styles = StyleSheet.create({
   animeTag: { color: "#a5b4fc", fontSize: 10, fontWeight: "800", letterSpacing: 0.6 },
   animeTitle: { color: "#ffffff", fontSize: 14, fontWeight: "700" },
   animeSub: { color: "#a1a1aa", fontSize: 11 },
+  sourcesSection: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    gap: 8,
+  },
+  sourcesLabelRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  sourcesLabel: { color: "#e4e4e7", fontSize: 13, fontWeight: "700" },
+  sourcesList: { gap: 8, paddingVertical: 2 },
+  sourceChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: "#18181b",
+    borderWidth: 1,
+    borderColor: "#27272a",
+  },
+  sourceChipActive: {
+    backgroundColor: "#4f46e5",
+    borderColor: "#6366f1",
+  },
+  sourceChipText: { color: "#a1a1aa", fontSize: 12, fontWeight: "600" },
+  sourceChipTextActive: { color: "#ffffff" },
 });

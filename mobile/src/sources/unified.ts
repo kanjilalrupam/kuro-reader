@@ -4,6 +4,7 @@ import type {
   MangaDetails,
   MangaItem,
   PageItem,
+  SourceVariant,
 } from "../types";
 import { enrichWithAniList, fetchAniListById, fetchAniListInfo } from "./anilist";
 import { browseAsura, getAsuraDetails, getAsuraPages } from "./asurascans";
@@ -241,53 +242,86 @@ export async function getMangaDetails(
   else if (sourceId === "thunderscans") data = await getThunderDetails(mangaId);
   else data = await getMangaDexDetails(mangaId, sourceId);
 
-  // Fallback across other sources if primary source has 0 chapters (e.g. DMCA on MangaDex)
-  if (data.chapters.length === 0) {
-    try {
-      const ani = await fetchAniListInfo(data.title);
-      const searchTitles = Array.from(
-        new Set(
-          [ani?.title, data.title, ...(ani?.altTitles ?? [])]
-            .filter((t): t is string => Boolean(t && t.trim().length > 1))
-        )
-      ).slice(0, 3);
+  const sourceLabel = (id: string) => {
+    if (id === "asurascans") return "Asura Scans";
+    if (id === "thunderscans") return "Thunderscans";
+    if (id === "webtoons") return "Webtoons";
+    if (id.startsWith("mangadex")) return "MangaDex";
+    return id;
+  };
 
-      const normTargets = new Set(searchTitles.map((t) => normalizeTitle(t)));
+  const variants: SourceVariant[] = [];
+  if (data.chapters.length > 0) {
+    variants.push({
+      sourceId: data.sourceId,
+      sourceName: sourceLabel(data.sourceId),
+      mangaId: data.id,
+      chapters: data.chapters,
+    });
+  }
 
-      for (const q of searchTitles) {
-        if (data.chapters.length > 0) break;
-        const candidates = await Promise.allSettled([
-          sourceId !== "asurascans" ? browseAsura({ mode: "search", query: q, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
-          sourceId !== "thunderscans" ? browseThunderScans({ mode: "search", query: q, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
-          sourceId !== "webtoons" ? browseWebtoons({ mode: "search", query: q, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
-          sourceId === "anilist" ? browseMangaDex({ sourceId: "mangadex", mode: "search", query: q, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
-        ]);
+  // Always gather matching sources so the user gets complete chapters + multi-source switching
+  try {
+    const ani = await fetchAniListInfo(data.title);
+    const searchTitles = Array.from(
+      new Set(
+        [ani?.title, data.title, ...(ani?.altTitles ?? [])]
+          .filter((t): t is string => Boolean(t && t.trim().length > 1))
+      )
+    ).slice(0, 2);
 
-        for (const cRes of candidates) {
-          if (cRes.status !== "fulfilled") continue;
-          const match = cRes.value.items.find((it) => {
-            const n = normalizeTitle(it.title);
-            return normTargets.has(n) || Array.from(normTargets).some((t) => n.includes(t) || t.includes(n));
-          });
-          if (!match) continue;
-          try {
-            let altDetails: MangaDetails | null = null;
-            if (match.sourceId === "asurascans") altDetails = await getAsuraDetails(match.id);
-            else if (match.sourceId === "thunderscans") altDetails = await getThunderDetails(match.id);
-            else if (match.sourceId === "webtoons") altDetails = await getWebtoonsDetails(match.id);
-            else if (match.sourceId === "mangadex") altDetails = await getMangaDexDetails(match.id, "mangadex");
-            if (altDetails && altDetails.chapters.length > 0) {
-              data = { ...data, chapters: altDetails.chapters };
-              break;
+    const normTargets = new Set(searchTitles.map((t) => normalizeTitle(t)));
+    const primaryQuery = searchTitles[0] || data.title;
+    const isMdPrimary = sourceId.startsWith("mangadex");
+
+    const candidates = await Promise.allSettled([
+      sourceId !== "asurascans" ? browseAsura({ mode: "search", query: primaryQuery, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
+      sourceId !== "thunderscans" ? browseThunderScans({ mode: "search", query: primaryQuery, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
+      sourceId !== "webtoons" ? browseWebtoons({ mode: "search", query: primaryQuery, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
+      !isMdPrimary ? browseMangaDex({ sourceId: "mangadex", mode: "search", query: primaryQuery, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
+    ]);
+
+    await Promise.all(
+      candidates.map(async (cRes) => {
+        if (cRes.status !== "fulfilled") return;
+        const match = cRes.value.items.find((it) => {
+          const n = normalizeTitle(it.title);
+          return normTargets.has(n) || Array.from(normTargets).some((t) => (n.length > 3 && t.length > 3 && (n.includes(t) || t.includes(n))));
+        });
+        if (!match) return;
+        try {
+          let altDetails: MangaDetails | null = null;
+          if (match.sourceId === "asurascans") altDetails = await getAsuraDetails(match.id);
+          else if (match.sourceId === "thunderscans") altDetails = await getThunderDetails(match.id);
+          else if (match.sourceId === "webtoons") altDetails = await getWebtoonsDetails(match.id);
+          else if (match.sourceId === "mangadex") altDetails = await getMangaDexDetails(match.id, "mangadex");
+          if (altDetails && altDetails.chapters.length > 0) {
+            variants.push({
+              sourceId: match.sourceId,
+              sourceName: sourceLabel(match.sourceId),
+              mangaId: match.id,
+              chapters: altDetails.chapters,
+            });
+            if ((!data.description || data.description === "Imported from AniList.") && altDetails.description) {
+              data = { ...data, description: altDetails.description };
             }
-          } catch {
-            // Try next candidate
           }
+        } catch {
+          // ignore source failure
         }
-      }
-    } catch {
-      // Ignore fallback errors
-    }
+      })
+    );
+  } catch {
+    // Ignore multi-source error
+  }
+
+  variants.sort((a, b) => b.chapters.length - a.chapters.length);
+  if (variants.length > 0) {
+    data = {
+      ...data,
+      chapters: variants[0].chapters,
+      sources: variants,
+    };
   }
 
   detailsCache.set(key, { at: Date.now(), data });

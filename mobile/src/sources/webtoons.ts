@@ -91,7 +91,7 @@ export async function getWebtoonsDetails(mangaId: string): Promise<MangaDetails>
       headers: { "User-Agent": DESKTOP_UA },
     }),
     fetch(
-      `${MOBILE}/api/v1/webtoon/${encodeURIComponent(mangaId)}/episodes?pageSize=200`,
+      `${MOBILE}/api/v1/webtoon/${encodeURIComponent(mangaId)}/episodes?pageSize=500`,
       { headers: { "User-Agent": MOBILE_UA, Referer: `${MOBILE}/` } }
     ),
   ]);

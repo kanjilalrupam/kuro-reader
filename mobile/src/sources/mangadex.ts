@@ -197,8 +197,17 @@ export async function getMangaDexDetails(
 
   let chapters: Chapter[] = [];
   if (fRes.ok) {
-    const fJson = (await fRes.json()) as { data: MdChapter[] };
-    chapters = (fJson.data ?? [])
+    const fJson = (await fRes.json()) as { data: MdChapter[]; total?: number };
+    const allRaw = [...(fJson.data ?? [])];
+    if ((fJson.total ?? 0) > 500) {
+      feedUrl.searchParams.set("offset", "500");
+      const fRes2 = await fetch(feedUrl.toString(), { headers: HEADERS }).catch(() => null);
+      if (fRes2 && fRes2.ok) {
+        const fJson2 = (await fRes2.json()) as { data: MdChapter[] };
+        allRaw.push(...(fJson2.data ?? []));
+      }
+    }
+    chapters = allRaw
       .filter((c) => !c.attributes.externalUrl && (c.attributes.pages ?? 0) > 0)
       .map((c) => {
         const group = c.relationships.find((r) => r.type === "scanlation_group");
