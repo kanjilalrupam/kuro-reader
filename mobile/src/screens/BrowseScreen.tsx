@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  ScrollView,
   Image,
   Modal,
   RefreshControl,
@@ -22,7 +23,7 @@ import {
 } from "lucide-react-native";
 import { MangaCard } from "../components/MangaCard";
 import { TopBarAvatar } from "../components/TopBarAvatar";
-import { browseUnified, type StatusFilter } from "../sources/unified";
+import { ACTIVE_SOURCES_LIST, browseUnified, type StatusFilter } from "../sources/unified";
 import { mangaKey, useLibrary } from "../storage/store";
 import { useTheme } from "../theme";
 import type { FormatFilter, MangaItem } from "../types";
@@ -61,6 +62,7 @@ export function BrowseScreen({
   const [format, setFormat] = useState<FormatFilter>("all");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [genre, setGenre] = useState<string | null>(null);
+  const [sourceId, setSourceId] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [recentQueries, setRecentQueries] = useState<string[]>([
     "Solo Leveling",
@@ -87,6 +89,7 @@ export function BrowseScreen({
       targetMode: "popular" | "latest" | "search",
       targetFormat: FormatFilter,
       targetStatus: StatusFilter,
+      targetSourceId: string,
       targetPage: number,
       targetQuery?: string,
       isRefresh = false
@@ -99,6 +102,7 @@ export function BrowseScreen({
           mode: targetMode,
           format: targetFormat,
           status: targetStatus,
+          sourceId: targetSourceId,
           query: targetQuery,
           page: targetPage,
         });
@@ -122,23 +126,24 @@ export function BrowseScreen({
       mode,
       format,
       status,
+      sourceId,
       1,
       mode === "search" ? query : undefined
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, format, status]);
+  }, [mode, format, status, sourceId]);
 
   function handleSearchSubmit(override?: string) {
     const q = (override ?? query).trim();
     if (!q) {
       setMode("popular");
-      void load("popular", format, status, 1);
+      void load("popular", format, status, sourceId, 1);
       return;
     }
     if (override) setQuery(override);
     setRecentQueries((prev) => [q, ...prev.filter((x) => x !== q)].slice(0, 5));
     setMode("search");
-    void load("search", format, status, 1, q);
+    void load("search", format, status, sourceId, 1, q);
   }
 
   function handleReset() {
@@ -146,14 +151,20 @@ export function BrowseScreen({
     setFormat("all");
     setStatus("all");
     setGenre(null);
+    setSourceId("all");
     setMode("popular");
-    void load("popular", "all", "all", 1);
+    void load("popular", "all", "all", "all", 1);
   }
 
   const activeFilterCount =
     (format !== "all" ? 1 : 0) +
     (status !== "all" ? 1 : 0) +
-    (genre ? 1 : 0);
+    (genre ? 1 : 0) +
+    (sourceId !== "all" ? 1 : 0);
+  const selectedSourceName =
+    sourceId === "all"
+      ? null
+      : ACTIVE_SOURCES_LIST.find((s) => s.id === sourceId)?.name ?? sourceId;
 
   const displayedItems = genre
     ? items.filter((it) =>
@@ -197,7 +208,7 @@ export function BrowseScreen({
                 setQuery("");
                 if (mode === "search") {
                   setMode("popular");
-                  void load("popular", format, status, 1);
+                  void load("popular", format, status, sourceId, 1);
                 }
               }}
             >
@@ -207,7 +218,7 @@ export function BrowseScreen({
         </View>
       </View>
 
-      {/* Mode + Filters Row */}
+      {/* Mode + Source/Group + Filters Row */}
       <View style={styles.controlsRow}>
         <View style={styles.modeGroup}>
           {(["popular", "latest"] as const).map((m) => {
@@ -265,6 +276,20 @@ export function BrowseScreen({
           </Text>
         </TouchableOpacity>
       </View>
+
+      {selectedSourceName && (
+        <View style={{ paddingHorizontal: 16, marginBottom: 10, flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <TouchableOpacity
+            onPress={() => setSourceId("all")}
+            style={[styles.filterPill, { backgroundColor: colors.accentSoft, borderColor: colors.accent }]}
+          >
+            <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "700" }}>
+              Source: {selectedSourceName}
+            </Text>
+            <X size={13} color={colors.accent} />
+          </TouchableOpacity>
+        </View>
+      )}
 
       {error ? (
         <View style={styles.center}>
@@ -409,6 +434,7 @@ export function BrowseScreen({
                   mode,
                   format,
                   status,
+                  sourceId,
                   1,
                   mode === "search" ? query : undefined,
                   true
@@ -425,6 +451,7 @@ export function BrowseScreen({
                 mode,
                 format,
                 status,
+                sourceId,
                 page + 1,
                 mode === "search" ? query : undefined
               );
@@ -579,6 +606,58 @@ export function BrowseScreen({
                 );
               })}
             </View>
+
+            <Text style={[styles.sheetLabel, { color: colors.textSecondary }]}>
+              Source / Scanlation Group
+            </Text>
+            <ScrollView style={{ maxHeight: 150 }} contentContainerStyle={styles.wrap}>
+              <TouchableOpacity
+                onPress={() => setSourceId("all")}
+                style={[
+                  styles.sheetChip,
+                  {
+                    backgroundColor: sourceId === "all" ? colors.accent : colors.bg,
+                    borderColor: sourceId === "all" ? colors.accent : colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: sourceId === "all" ? colors.textOnAccent : colors.text,
+                    fontSize: 12,
+                    fontWeight: "600",
+                  }}
+                >
+                  All Sources
+                </Text>
+              </TouchableOpacity>
+              {ACTIVE_SOURCES_LIST.map((src) => {
+                const active = sourceId === src.id;
+                return (
+                  <TouchableOpacity
+                    key={src.id}
+                    onPress={() => setSourceId(src.id)}
+                    style={[
+                      styles.sheetChip,
+                      {
+                        backgroundColor: active ? colors.accent : colors.bg,
+                        borderColor: active ? colors.accent : colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: active ? colors.textOnAccent : colors.text,
+                        fontSize: 12,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {src.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
 
             <TouchableOpacity
               onPress={() => setFilterOpen(false)}

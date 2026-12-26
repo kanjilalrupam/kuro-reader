@@ -6,7 +6,7 @@ import { Compass, Flame, Loader2, Search, Sparkles } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { MangaCard } from "@/components/MangaCard";
 import { getCustomSourceHeaders, useSourceConfig } from "@/lib/storage";
-import type { BrowseResult, MangaItem } from "@/lib/types";
+import type { BrowseResult, MangaItem, SourceInfo } from "@/lib/types";
 
 type FormatFilter = "all" | "manhwa" | "manga" | "manhua";
 
@@ -20,6 +20,17 @@ function BrowseContent() {
     initialQuery ? "search" : "popular"
   );
   const [format, setFormat] = useState<FormatFilter>("all");
+  const [selectedSource, setSelectedSource] = useState<string>("all");
+  const [availableSources, setAvailableSources] = useState<SourceInfo[]>([]);
+
+  useEffect(() => {
+    fetch("/api/sources")
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d.sources)) setAvailableSources(d.sources);
+      })
+      .catch(() => {});
+  }, []);
   const [queryInput, setQueryInput] = useState(initialQuery);
 
   const [items, setItems] = useState<MangaItem[]>([]);
@@ -43,7 +54,7 @@ function BrowseContent() {
           mode: targetMode,
           type: targetFormat,
           page: String(targetPage),
-          sources: enabledIds.join(","),
+          sources: selectedSource === "all" ? enabledIds.join(",") : selectedSource,
         });
         if (q?.trim()) params.set("q", q.trim());
 
@@ -64,7 +75,7 @@ function BrowseContent() {
         setLoading(false);
       }
     },
-    [enabledIds, hydrated]
+    [enabledIds, hydrated, selectedSource]
   );
 
   useEffect(() => {
@@ -164,6 +175,20 @@ function BrowseContent() {
               {label}
             </button>
           ))}
+
+          <select
+            value={selectedSource}
+            onChange={(e) => setSelectedSource(e.target.value)}
+            aria-label="Filter by source or scanlation group"
+            className="h-8 px-3 rounded-full bg-zinc-900 border border-zinc-800 text-xs font-semibold text-zinc-200 focus:outline-none focus:border-indigo-500/60"
+          >
+            <option value="all">All Sources &amp; Groups</option>
+            {availableSources.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="flex items-center gap-1.5 bg-zinc-900 p-1 rounded-xl border border-zinc-800">

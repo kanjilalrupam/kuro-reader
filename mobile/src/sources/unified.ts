@@ -98,18 +98,50 @@ export async function browseUnified(params: {
   mode: "popular" | "latest" | "search";
   format: FormatFilter;
   status?: StatusFilter;
+  sourceId?: string;
   query?: string;
   page: number;
 }): Promise<BrowseResult> {
-  const { mode, format, status = "all", query, page } = params;
+  const { mode, format, status = "all", sourceId = "all", query, page } = params;
   const mdStatus = status !== "all" ? status : undefined;
-  const cacheKey = `${mode}:${format}:${status}:${page}:${query?.trim().toLowerCase() ?? ""}`;
+  const cacheKey = `${mode}:${format}:${status}:${sourceId}:${page}:${query?.trim().toLowerCase() ?? ""}`;
   const cached = browseCache.get(cacheKey);
   if (cached && Date.now() - cached.at < BROWSE_TTL_MS) {
     return cached.data;
   }
   const tasks: Array<Promise<BrowseResult>> = [];
 
+  if (sourceId && sourceId !== "all") {
+    const grp = ACTIVE_GROUPS.find((g) => g.id === sourceId);
+    if (grp) {
+      tasks.push(
+        browseMangaDex({
+          sourceId: grp.id,
+          mode: mode === "popular" ? "latest" : mode,
+          query,
+          page,
+          groupId: grp.groupId,
+          status: mdStatus,
+        })
+      );
+    } else if (sourceId === "weebcentral") {
+      tasks.push(browseWeebCentral({ mode, query, page }));
+    } else if (sourceId === "asurascans") {
+      tasks.push(browseAsura({ mode, query, page }));
+    } else if (sourceId === "thunderscans") {
+      tasks.push(browseThunderScans({ mode, query, page }));
+    } else if (sourceId === "webtoons") {
+      tasks.push(browseWebtoons({ mode, query, page }));
+    } else if (sourceId === "mangadex-manhwa") {
+      tasks.push(browseMangaDex({ sourceId, mode, query, page, originalLanguages: ["ko"], status: mdStatus }));
+    } else if (sourceId === "mangadex-manga") {
+      tasks.push(browseMangaDex({ sourceId, mode, query, page, originalLanguages: ["ja"], status: mdStatus }));
+    } else if (sourceId === "mangadex-manhua") {
+      tasks.push(browseMangaDex({ sourceId, mode, query, page, originalLanguages: ["zh", "zh-hk"], status: mdStatus }));
+    } else {
+      tasks.push(browseMangaDex({ sourceId: "mangadex", mode, query, page, status: mdStatus }));
+    }
+  } else {
   if (format === "all" || format === "manhwa") {
     tasks.push(browseWebtoons({ mode, query, page }));
     tasks.push(browseAsura({ mode, query, page }));
@@ -179,6 +211,8 @@ export async function browseUnified(params: {
     }
   }
 
+  }
+
   const settled = await Promise.allSettled(tasks);
   const seen = new Set<string>();
   const items: MangaItem[] = [];
@@ -189,8 +223,10 @@ export async function browseUnified(params: {
     if (res.status !== "fulfilled") continue;
     if (res.value.hasNextPage) hasNextPage = true;
     const filtered = res.value.items.filter((item) => {
-      if (format === "manhwa" && !item.isWebtoon) return false;
-      if (format === "manga" && item.isWebtoon) return false;
+      if (sourceId === "all") {
+        if (format === "manhwa" && !item.isWebtoon) return false;
+        if (format === "manga" && item.isWebtoon) return false;
+      }
       if (status !== "all" && item.status !== status) return false;
       return true;
     });
