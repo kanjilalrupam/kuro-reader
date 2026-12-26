@@ -5,8 +5,10 @@ import { KuroShowcaseSource } from "./kuro-showcase";
 import { MangaDexSource } from "./mangadex";
 import { SuwayomiSource } from "./suwayomi";
 import { WebtoonsSource } from "./webtoons";
+import { WeebCentralSource } from "./weebcentral";
 
 const BUILTIN_SOURCES: MangaSource[] = [
+  new WeebCentralSource(),
   new MangaDexSource({
     id: "mangadex",
     name: "MangaDex",

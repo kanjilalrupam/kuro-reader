@@ -51,6 +51,7 @@ export const DEFAULT_ENABLED_SOURCES = [
   "group-reaper",
   "group-tcb",
   "group-lht",
+  "weebcentral",
   "webtoons",
   "suwayomi",
   "kuro-showcase",

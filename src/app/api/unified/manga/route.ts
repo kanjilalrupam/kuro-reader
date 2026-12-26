@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { fetchAniListById, fetchAniListInfo } from "@/lib/anilist";
 import { getSourceById, listBuiltinSources } from "@/lib/sources/registry";
 import { parseCustomSourcesHeader } from "@/lib/sources/request-helpers";
 import type {
@@ -45,16 +46,31 @@ export async function GET(req: NextRequest) {
     const customManifests = parseCustomSourcesHeader(req);
     const primaryCustom =
       customManifests.find((c) => c.id === sourceId) ?? null;
-    const primarySource = getSourceById(sourceId, primaryCustom);
-
-    if (!primarySource) {
-      return NextResponse.json(
-        { error: "Primary source not found" },
-        { status: 404 }
-      );
+    const primarySource = sourceId === "anilist" ? null : getSourceById(sourceId, primaryCustom);
+    let primaryDetails: MangaDetails;
+    if (sourceId === "anilist") {
+      const ani = await fetchAniListById(Number(mangaId));
+      if (!ani) {
+        return NextResponse.json({ error: "AniList series not found" }, { status: 404 });
+      }
+      primaryDetails = {
+        id: mangaId,
+        sourceId: "anilist",
+        title: ani.title,
+        altTitles: ani.altTitles,
+        coverUrl: ani.coverUrl,
+        description: "Imported from AniList.",
+        chapters: [],
+      };
+    } else {
+      if (!primarySource) {
+        return NextResponse.json(
+          { error: "Primary source not found" },
+          { status: 404 }
+        );
+      }
+      primaryDetails = await primarySource.getMangaDetails(mangaId, lang);
     }
-
-    const primaryDetails = await primarySource.getMangaDetails(mangaId, lang);
 
     const requestedIds = searchParams
       .get("sources")
@@ -72,10 +88,15 @@ export async function GET(req: NextRequest) {
 
     // Match across other enabled sources (avoid duplicate MangaDex vs MangaDex-Manhwa if same underlying mangaId)
     const otherSourceIds = allSourceIds.filter((id) => id !== sourceId);
-    const candidateTitles = [
-      primaryDetails.title,
-      ...(primaryDetails.altTitles ?? []),
-    ];
+    const aniExtra = sourceId === "anilist" ? null : await fetchAniListInfo(primaryDetails.title);
+    const candidateTitles = Array.from(
+      new Set([
+        ...(aniExtra?.title ? [aniExtra.title] : []),
+        primaryDetails.title,
+        ...(primaryDetails.altTitles ?? []),
+        ...(aniExtra?.altTitles ?? []),
+      ])
+    );
 
     const otherMatches = await Promise.all(
       otherSourceIds.map(async (otherId): Promise<{
@@ -114,8 +135,8 @@ export async function GET(req: NextRequest) {
 
     const linkedSources: LinkedSourceMatch[] = [
       {
-        sourceId: primarySource.info.id,
-        sourceName: primarySource.info.name,
+        sourceId: (primarySource?.info.id ?? "anilist"),
+        sourceName: (primarySource?.info.name ?? "AniList"),
         mangaId: primaryDetails.id,
         title: primaryDetails.title,
         chapterCount: primaryDetails.chapters.length,
@@ -125,8 +146,8 @@ export async function GET(req: NextRequest) {
     const allVariants: ChapterVariant[] = primaryDetails.chapters.map((ch) => ({
       id: ch.id,
       mangaId: primaryDetails.id,
-      sourceId: primarySource.info.id,
-      sourceName: primarySource.info.name,
+      sourceId: (primarySource?.info.id ?? "anilist"),
+      sourceName: (primarySource?.info.name ?? "AniList"),
       title: ch.title,
       chapterNumber: ch.chapterNumber,
       lang: ch.lang,

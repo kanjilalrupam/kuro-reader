@@ -64,7 +64,7 @@ function MangaDetailContent() {
       sourceId,
       mangaId,
       lang,
-      sources: "mangadex,webtoons,suwayomi,kuro-showcase",
+      sources: "mangadex,weebcentral,webtoons,suwayomi,kuro-showcase",
     });
 
     fetch(`/api/unified/manga?${qs.toString()}`, {
