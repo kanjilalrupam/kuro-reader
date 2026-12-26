@@ -19,6 +19,11 @@ import {
   getThunderPages,
 } from "./thunderscans";
 import {
+  browseWeebCentral,
+  getWeebCentralDetails,
+  getWeebCentralPages,
+} from "./weebcentral";
+import {
   browseWebtoons,
   getWebtoonsDetails,
   getWebtoonsPages,
@@ -46,6 +51,7 @@ const ACTIVE_GROUPS = [
 ];
 
 export const ACTIVE_SOURCES_LIST: Array<{ id: string; name: string; kind: "Direct" | "Scanlation" }> = [
+  { id: "weebcentral", name: "WeebCentral", kind: "Direct" },
   { id: "webtoons", name: "Webtoons", kind: "Direct" },
   { id: "asurascans", name: "Asura Scans", kind: "Direct" },
   { id: "thunderscans", name: "Thunderscans", kind: "Direct" },
@@ -121,6 +127,7 @@ export async function browseUnified(params: {
   }
 
   if (format === "all" || format === "manga") {
+    tasks.push(browseWeebCentral({ mode, query, page }));
     tasks.push(
       browseMangaDex({
         sourceId: "mangadex-manga",
@@ -237,7 +244,8 @@ export async function getMangaDetails(
       webUrl: ani?.siteUrl,
       chapters: [],
     };
-  } else if (sourceId === "webtoons") data = await getWebtoonsDetails(mangaId);
+  } else if (sourceId === "weebcentral") data = await getWeebCentralDetails(mangaId);
+  else if (sourceId === "webtoons") data = await getWebtoonsDetails(mangaId);
   else if (sourceId === "asurascans") data = await getAsuraDetails(mangaId);
   else if (sourceId === "thunderscans") data = await getThunderDetails(mangaId);
   else data = await getMangaDexDetails(mangaId, sourceId);
@@ -245,6 +253,7 @@ export async function getMangaDetails(
   const sourceLabel = (id: string) => {
     if (id === "asurascans") return "Asura Scans";
     if (id === "thunderscans") return "Thunderscans";
+    if (id === "weebcentral") return "WeebCentral";
     if (id === "webtoons") return "Webtoons";
     if (id.startsWith("mangadex")) return "MangaDex";
     return id;
@@ -277,6 +286,7 @@ export async function getMangaDetails(
     const candidates = await Promise.allSettled([
       sourceId !== "asurascans" ? browseAsura({ mode: "search", query: primaryQuery, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
       sourceId !== "thunderscans" ? browseThunderScans({ mode: "search", query: primaryQuery, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
+      sourceId !== "weebcentral" ? browseWeebCentral({ mode: "search", query: primaryQuery, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
       sourceId !== "webtoons" ? browseWebtoons({ mode: "search", query: primaryQuery, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
       !isMdPrimary ? browseMangaDex({ sourceId: "mangadex", mode: "search", query: primaryQuery, page: 1 }) : Promise.resolve({ items: [], hasNextPage: false, page: 1 }),
     ]);
@@ -293,6 +303,7 @@ export async function getMangaDetails(
           let altDetails: MangaDetails | null = null;
           if (match.sourceId === "asurascans") altDetails = await getAsuraDetails(match.id);
           else if (match.sourceId === "thunderscans") altDetails = await getThunderDetails(match.id);
+          else if (match.sourceId === "weebcentral") altDetails = await getWeebCentralDetails(match.id);
           else if (match.sourceId === "webtoons") altDetails = await getWebtoonsDetails(match.id);
           else if (match.sourceId === "mangadex") altDetails = await getMangaDexDetails(match.id, "mangadex");
           if (altDetails && altDetails.chapters.length > 0) {
@@ -332,6 +343,7 @@ export async function getChapterPages(
   sourceId: string,
   chapterId: string
 ): Promise<PageItem[]> {
+  if (sourceId === "weebcentral") return getWeebCentralPages(chapterId);
   if (sourceId === "webtoons") return getWebtoonsPages(chapterId);
   if (sourceId === "asurascans") return getAsuraPages(chapterId);
   if (sourceId === "thunderscans") return getThunderPages(chapterId);
