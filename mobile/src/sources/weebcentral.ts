@@ -85,58 +85,48 @@ export async function browseWeebCentral(params: {
   }
 }
 
-export async function getWeebCentralDetails(mangaId: string): Promise<MangaDetails> {
-  const [pageRes, chRes] = await Promise.all([
-    fetch(`${BASE}/series/${encodeURIComponent(mangaId)}`, {
-      headers: { "User-Agent": UA },
-    }),
-    fetch(`${BASE}/series/${encodeURIComponent(mangaId)}/full-chapter-list`, {
-      headers: { "User-Agent": UA },
-    }),
-  ]);
-
+export function parseWeebCentralDetailsHtml(
+  mangaId: string,
+  html: string,
+  chHtml?: string
+): MangaDetails {
   let title = "Series";
   let description = "Available via WeebCentral.";
   let coverUrl = `https://temp.compsci88.com/cover/normal/${mangaId}.webp`;
 
-  if (pageRes.ok) {
-    const html = await pageRes.text();
-    const ogTitle = html.match(/<meta property="og:title" content="([^"]+)"/);
-    const ogDesc = html.match(/<meta property="og:description" content="([^"]+)"/);
-    const ogImg = html.match(/<meta property="og:image" content="([^"]+)"/);
-    if (ogTitle) title = decodeHtml(ogTitle[1].replace(/\s*\|\s*Weeb Central.*$/i, ""));
-    if (ogDesc) description = decodeHtml(ogDesc[1]);
-    if (ogImg) coverUrl = decodeHtml(ogImg[1]);
-  }
+  const ogTitle = html.match(/<meta[^>]+property="og:title"[^>]+content="([^"]+)"/i);
+  const ogDesc = html.match(/<meta[^>]+property="og:description"[^>]+content="([^"]+)"/i);
+  const ogImg = html.match(/<meta[^>]+property="og:image"[^>]+content="([^"]+)"/i);
+  if (ogTitle) title = decodeHtml(ogTitle[1].replace(/\s*\|\s*Weeb Central.*$/i, ""));
+  if (ogDesc) description = decodeHtml(ogDesc[1]);
+  if (ogImg) coverUrl = decodeHtml(ogImg[1]);
 
   const chapters: Chapter[] = [];
-  if (chRes.ok) {
-    const chHtml = await chRes.text();
-    const chRe = /<a[^>]+href="\/chapters\/([A-Z0-9]+)"[^>]*>([\s\S]*?)<\/a>/g;
-    const seen = new Set<string>();
-    for (const m of chHtml.matchAll(chRe)) {
-      const chId = m[1];
-      if (!chId || seen.has(chId)) continue;
-      seen.add(chId);
+  const chSource = chHtml ?? html;
+  const chRe = /<a[^>]+href=["'](?:https?:\/\/[^"']*)?\/chapters\/([A-Z0-9]+)["'][^>]*>([\s\S]*?)<\/a>/g;
+  const seen = new Set<string>();
+  for (const m of chSource.matchAll(chRe)) {
+    const chId = m[1];
+    if (!chId || seen.has(chId)) continue;
+    seen.add(chId);
 
-      const inner = m[2];
-      const titleMatch = inner.match(/<span[^>]*class=""[^>]*>([\s\S]*?)<\/span>/);
-      const chTitle = decodeHtml(
-        titleMatch ? titleMatch[1].replace(/<[^>]+>/g, "") : "Chapter"
-      );
-      const numMatch = chTitle.match(/(\d+(?:\.\d+)?)/);
-      const num = numMatch ? parseFloat(numMatch[1]) : null;
+    const inner = m[2];
+    const titleMatch = inner.match(/<span[^>]*class=""[^>]*>([\s\S]*?)<\/span>/);
+    const chTitle = decodeHtml(
+      (titleMatch ? titleMatch[1] : inner).replace(/<[^>]+>/g, "").trim() || "Chapter"
+    );
+    const numMatch = chTitle.match(/(\d+(?:\.\d+)?)/);
+    const num = numMatch ? parseFloat(numMatch[1]) : null;
 
-      chapters.push({
-        id: chId,
-        mangaId,
-        sourceId: "weebcentral",
-        title: chTitle,
-        chapterNumber: num !== null && !Number.isNaN(num) ? num : null,
-        lang: "en",
-        scanlator: "WeebCentral",
-      });
-    }
+    chapters.push({
+      id: chId,
+      mangaId,
+      sourceId: "weebcentral",
+      title: chTitle,
+      chapterNumber: num !== null && !Number.isNaN(num) ? num : null,
+      lang: "en",
+      scanlator: "WeebCentral",
+    });
   }
 
   return {
@@ -151,11 +141,32 @@ export async function getWeebCentralDetails(mangaId: string): Promise<MangaDetai
   };
 }
 
-export async function getWeebCentralPages(chapterId: string): Promise<PageItem[]> {
-  const url = `${BASE}/chapters/${encodeURIComponent(chapterId)}/images?is_prev=False&current_page=1&reading_style=long_strip`;
-  const res = await fetch(url, { headers: { "User-Agent": UA } });
-  if (!res.ok) throw new Error(`WeebCentral pages error (${res.status})`);
-  const html = await res.text();
+export async function getWeebCentralDetails(mangaId: string): Promise<MangaDetails> {
+  const [pageRes, chRes] = await Promise.all([
+    fetch(`${BASE}/series/${encodeURIComponent(mangaId)}`, {
+      headers: { "User-Agent": UA },
+    }),
+    fetch(`${BASE}/series/${encodeURIComponent(mangaId)}/full-chapter-list`, {
+      headers: { "User-Agent": UA },
+    }),
+  ]);
+
+  if (pageRes.status === 403 || chRes.status === 403) {
+    throw new Error(
+      "WeebCentral requested browser verification. Tap 'Open in WebView' to verify once."
+    );
+  }
+
+  const pageHtml = pageRes.ok ? await pageRes.text() : "";
+  const chHtml = chRes.ok ? await chRes.text() : "";
+  return parseWeebCentralDetailsHtml(mangaId, pageHtml, chHtml);
+}
+
+export function getWeebCentralChapterUrl(chapterId: string): string {
+  return `${BASE}/chapters/${encodeURIComponent(chapterId)}`;
+}
+
+export function parseWeebCentralPagesHtml(html: string): PageItem[] {
   const imgs = [...html.matchAll(/<img[^>]+src="([^"]+)"/g)]
     .map((m) => decodeHtml(m[1]))
     .filter((u) => u.startsWith("http") && !u.includes("/static/") && !u.includes("brand"));
@@ -165,4 +176,18 @@ export async function getWeebCentralPages(chapterId: string): Promise<PageItem[]
     url: imgUrl,
     headers: { Referer: `${BASE}/`, "User-Agent": UA },
   }));
+}
+
+export async function getWeebCentralPages(chapterId: string): Promise<PageItem[]> {
+  const url = `${BASE}/chapters/${encodeURIComponent(chapterId)}/images?is_prev=False&current_page=1&reading_style=long_strip`;
+  const res = await fetch(url, { headers: { "User-Agent": UA } });
+  if (!res.ok) {
+    throw new Error(
+      res.status === 403
+        ? "WeebCentral requested browser verification. Tap 'Open in WebView' to verify once."
+        : `WeebCentral pages error (${res.status})`
+    );
+  }
+  const html = await res.text();
+  return parseWeebCentralPagesHtml(html);
 }

@@ -7,7 +7,7 @@ import type {
   SourceVariant,
 } from "../types";
 import { enrichWithAniList, fetchAniListById, fetchAniListInfo } from "./anilist";
-import { browseAsura, getAsuraDetails, getAsuraPages } from "./asurascans";
+import { browseAsura, getAsuraChapterUrl, getAsuraDetails, getAsuraPages, parseAsuraDetailsHtml, parseAsuraPagesHtml } from "./asurascans";
 import {
   browseMangaDex,
   getMangaDexDetails,
@@ -15,13 +15,19 @@ import {
 } from "./mangadex";
 import {
   browseThunderScans,
+  getThunderChapterUrl,
   getThunderDetails,
   getThunderPages,
+  parseThunderDetailsHtml,
+  parseThunderPagesHtml,
 } from "./thunderscans";
 import {
   browseWeebCentral,
+  getWeebCentralChapterUrl,
   getWeebCentralDetails,
   getWeebCentralPages,
+  parseWeebCentralDetailsHtml,
+  parseWeebCentralPagesHtml,
 } from "./weebcentral";
 import {
   browseWebtoons,
@@ -429,4 +435,32 @@ export async function getChapterPages(
   if (sourceId === "asurascans") return getAsuraPages(chapterId);
   if (sourceId === "thunderscans") return getThunderPages(chapterId);
   return getMangaDexPages(chapterId);
+}
+export function isCloudflareSource(sourceId: string): boolean {
+  return sourceId === "asurascans" || sourceId === "thunderscans" || sourceId === "weebcentral";
+}
+
+export function getChapterWebUrl(sourceId: string, chapterId: string): string | null {
+  if (sourceId === "asurascans") return getAsuraChapterUrl(chapterId);
+  if (sourceId === "thunderscans") return getThunderChapterUrl(chapterId);
+  if (sourceId === "weebcentral") return getWeebCentralChapterUrl(chapterId);
+  return null;
+}
+
+export function parseSourceDetailsHtml(
+  sourceId: string,
+  id: string,
+  html: string
+): MangaDetails | null {
+  if (sourceId === "asurascans") return parseAsuraDetailsHtml(id, html);
+  if (sourceId === "thunderscans") return parseThunderDetailsHtml(id, html);
+  if (sourceId === "weebcentral") return parseWeebCentralDetailsHtml(id, html);
+  return null;
+}
+
+export function parseSourcePagesHtml(sourceId: string, html: string): PageItem[] {
+  if (sourceId === "asurascans") return parseAsuraPagesHtml(html);
+  if (sourceId === "thunderscans") return parseThunderPagesHtml(html);
+  if (sourceId === "weebcentral") return parseWeebCentralPagesHtml(html);
+  return [];
 }

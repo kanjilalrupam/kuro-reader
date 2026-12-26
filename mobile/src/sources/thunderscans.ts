@@ -83,25 +83,19 @@ export async function browseThunderScans(params: {
   }
 }
 
-export async function getThunderDetails(slug: string): Promise<MangaDetails> {
+export function parseThunderDetailsHtml(slug: string, html: string): MangaDetails {
   const url = `${BASE}/comics/${encodeURIComponent(slug)}/`;
-  const res = await fetch(url, {
-    headers: { "User-Agent": UA, Referer: `${BASE}/` },
-  });
-  if (!res.ok) throw new Error(`Thunder Scans error (${res.status})`);
-  const html = await res.text();
-
-  const ogTitle = html.match(/<meta property="og:title" content="([^"]+)"/);
-  const ogDesc = html.match(/<meta property="og:description" content="([^"]+)"/);
-  const ogImg = html.match(/<meta property="og:image" content="([^"]+)"/);
+  const ogTitle = html.match(/<meta[^>]+property="og:title"[^>]+content="([^"]+)"/i);
+  const ogDesc = html.match(/<meta[^>]+property="og:description"[^>]+content="([^"]+)"/i);
+  const ogImg = html.match(/<meta[^>]+property="og:image"[^>]+content="([^"]+)"/i);
 
   const chRe =
-    /href="(https:\/\/en-thunderscans\.com\/([^"/?#]*chapter[^"/?#]*)\/?)"/g;
+    /href=["'](?:https?:\/\/en-thunderscans\.com)?\/([^"'/?#]*chapter[^"'/?#]*)\/?["']/gi;
   const chapters: Chapter[] = [];
   const seen = new Set<string>();
 
   for (const m of html.matchAll(chRe)) {
-    const chSlug = m[2];
+    const chSlug = m[1];
     if (!chSlug || seen.has(chSlug)) continue;
     seen.add(chSlug);
     const numMatch = chSlug.match(/chapter[- ](\d+(?:[.-]\d+)?)/i);
@@ -134,14 +128,27 @@ export async function getThunderDetails(slug: string): Promise<MangaDetails> {
   };
 }
 
-export async function getThunderPages(chapterSlug: string): Promise<PageItem[]> {
-  const url = `${BASE}/${encodeURIComponent(chapterSlug)}/`;
+export async function getThunderDetails(slug: string): Promise<MangaDetails> {
+  const url = `${BASE}/comics/${encodeURIComponent(slug)}/`;
   const res = await fetch(url, {
     headers: { "User-Agent": UA, Referer: `${BASE}/` },
   });
-  if (!res.ok) throw new Error(`Thunder chapter error (${res.status})`);
+  if (!res.ok) {
+    throw new Error(
+      res.status === 403
+        ? "Thunder Scans requested browser verification. Tap 'Open in WebView' to verify once."
+        : `Thunder Scans error (${res.status})`
+    );
+  }
   const html = await res.text();
+  return parseThunderDetailsHtml(slug, html);
+}
 
+export function getThunderChapterUrl(chapterSlug: string): string {
+  return `${BASE}/${encodeURIComponent(chapterSlug)}/`;
+}
+
+export function parseThunderPagesHtml(html: string): PageItem[] {
   const readerMatch =
     html.match(/id="readerarea"[\s\S]*?<\/div>/) ??
     html.match(/class="[^"]*rdminimal[^"]*"[\s\S]*?<\/div>/);
@@ -161,4 +168,20 @@ export async function getThunderPages(chapterSlug: string): Promise<PageItem[]> 
     url: u,
     headers: { Referer: `${BASE}/`, "User-Agent": UA },
   }));
+}
+
+export async function getThunderPages(chapterSlug: string): Promise<PageItem[]> {
+  const url = getThunderChapterUrl(chapterSlug);
+  const res = await fetch(url, {
+    headers: { "User-Agent": UA, Referer: `${BASE}/` },
+  });
+  if (!res.ok) {
+    throw new Error(
+      res.status === 403
+        ? "Thunder Scans requested browser verification. Tap 'Open in WebView' to verify once."
+        : `Thunder chapter error (${res.status})`
+    );
+  }
+  const html = await res.text();
+  return parseThunderPagesHtml(html);
 }

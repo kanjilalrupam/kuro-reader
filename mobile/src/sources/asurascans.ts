@@ -154,23 +154,16 @@ export async function getAsuraDetails(slug: string): Promise<MangaDetails> {
   return parseAsuraDetailsHtml(slug, html);
 }
 
-export async function getAsuraPages(chapterId: string): Promise<PageItem[]> {
+export function getAsuraChapterUrl(chapterId: string): string {
   const [slug, chSlug] = chapterId.split("::");
-  if (!slug || !chSlug) throw new Error("Invalid Asura chapter ID");
-  const url = `${BASE}/comics/${encodeURIComponent(
-    slug
-  )}/chapter/${encodeURIComponent(chSlug)}`;
+  if (!slug || !chSlug) return BASE;
+  return `${BASE}/comics/${encodeURIComponent(slug)}/chapter/${encodeURIComponent(chSlug)}`;
+}
 
-  const res = await fetch(url, {
-    headers: { "User-Agent": UA, Referer: `${BASE}/` },
-  });
-  if (!res.ok) {
-    throw new Error(`Asura chapter error (${res.status})`);
-  }
-  const html = await res.text();
+export function parseAsuraPagesHtml(html: string): PageItem[] {
   const urls = Array.from(
     html.matchAll(
-      /(https:\/\/(?:cdn|gg)\.asura[^"'\s>]+\.(?:webp|jpg|jpeg|png))/g
+      /(https:\/\/(?:cdn|gg)\.asura[^>\s"']+\.(?:webp|jpg|jpeg|png))/g
     )
   ).map((m) => m[1]);
 
@@ -182,4 +175,23 @@ export async function getAsuraPages(chapterId: string): Promise<PageItem[]> {
     url: u,
     headers: { Referer: `${BASE}/`, "User-Agent": UA },
   }));
+}
+
+export async function getAsuraPages(chapterId: string): Promise<PageItem[]> {
+  const [slug, chSlug] = chapterId.split("::");
+  if (!slug || !chSlug) throw new Error("Invalid Asura chapter ID");
+  const url = getAsuraChapterUrl(chapterId);
+
+  const res = await fetch(url, {
+    headers: { "User-Agent": UA, Referer: `${BASE}/` },
+  });
+  if (!res.ok) {
+    throw new Error(
+      res.status === 403
+        ? "Asura Scans requested browser verification. Tap 'Open in WebView' to verify once."
+        : `Asura chapter error (${res.status})`
+    );
+  }
+  const html = await res.text();
+  return parseAsuraPagesHtml(html);
 }

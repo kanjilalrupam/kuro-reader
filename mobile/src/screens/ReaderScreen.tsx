@@ -24,7 +24,8 @@ import {
   Settings,
   X,
 } from "lucide-react-native";
-import { getChapterPages, getMangaDetails } from "../sources/unified";
+import { WebView } from "react-native-webview";
+import { getChapterPages, getChapterWebUrl, getMangaDetails, isCloudflareSource, parseSourcePagesHtml } from "../sources/unified";
 import {
   mangaKey,
   useDownloads,
@@ -123,6 +124,11 @@ export function ReaderScreen({
   const [currentPage, setCurrentPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [webViewOpen, setWebViewOpen] = useState(false);
+  const [bgWebViewUrl, setBgWebViewUrl] = useState<string | null>(null);
+  const webViewRef = useRef<WebView<{}> | null>(null);
+  const bgWebViewRef = useRef<WebView<{}> | null>(null);
+  const bgTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [hudVisible, setHudVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
@@ -199,16 +205,55 @@ export function ReaderScreen({
       .catch(() => {});
   }, [activeMode]);
 
+  const chSrc = chapter.sourceId || manga.sourceId;
+  const chapterWebUrl = useMemo(() => getChapterWebUrl(chSrc, chapter.id), [chSrc, chapter.id]);
+
+  const applyLoadedPages = useCallback(
+    (pageList: PageItem[]) => {
+      setPages(pageList);
+      pagesLenRef.current = pageList.length;
+      const saved = historyRef.current.find(
+        (h) => h.chapterId === chapter.id && h.mangaId === manga.id
+      );
+      if (saved && saved.page > 1 && pageList.length > 1) {
+        const resumeIdx =
+          saved.page < pageList.length ? saved.page : pageList.length - 1;
+        setCurrentPage(resumeIdx);
+        latestPageRef.current = resumeIdx;
+        setResumeToast(`Resumed at page ${resumeIdx + 1}`);
+        setTimeout(() => {
+          if (flatListRef.current) {
+            try {
+              flatListRef.current.scrollToIndex({
+                index: resumeIdx,
+                animated: false,
+                viewPosition: 0,
+              });
+            } catch {
+              // fallback handled
+            }
+          }
+        }, 120);
+      }
+    },
+    [chapter.id, manga.id]
+  );
+
   useEffect(() => {
     let active = true;
+    if (bgTimeoutRef.current) {
+      clearTimeout(bgTimeoutRef.current);
+      bgTimeoutRef.current = null;
+    }
+    setBgWebViewUrl(null);
     setLoading(true);
     setError(null);
     setCurrentPage(0);
     setResumeToast(null);
 
-    const chSrc = chapter.sourceId || manga.sourceId;
     const dlKey = `${chSrc}:${manga.id}:${chapter.id}`;
     const offline = downloads[dlKey];
+    let handedOffToBg = false;
 
     Promise.all([
       initialChapters && initialChapters.length > 0
@@ -219,46 +264,36 @@ export function ReaderScreen({
       .then(([chList, pageList]) => {
         if (!active) return;
         setChapters(chList);
-        setPages(pageList);
-        pagesLenRef.current = pageList.length;
-
-        const saved = historyRef.current.find(
-          (h) => h.chapterId === chapter.id && h.mangaId === manga.id
-        );
-        if (saved && saved.page > 1 && pageList.length > 1) {
-          const resumeIdx =
-            saved.page < pageList.length ? saved.page : pageList.length - 1;
-          setCurrentPage(resumeIdx);
-          latestPageRef.current = resumeIdx;
-          setResumeToast(`Resumed at page ${resumeIdx + 1}`);
-          setTimeout(() => {
-            if (active && flatListRef.current) {
-              try {
-                flatListRef.current.scrollToIndex({
-                  index: resumeIdx,
-                  animated: false,
-                  viewPosition: 0,
-                });
-              } catch {
-                // fallback handled
-              }
-            }
-          }, 120);
-        }
+        applyLoadedPages(pageList);
       })
       .catch((e) => {
-        if (active) {
-          setError(e instanceof Error ? e.message : "Failed to load pages");
+        if (!active) return;
+        const msg = e instanceof Error ? e.message : "Failed to load pages";
+        if (isCloudflareSource(chSrc) && chapterWebUrl && msg.includes("verification")) {
+          handedOffToBg = true;
+          setBgWebViewUrl(chapterWebUrl);
+          bgTimeoutRef.current = setTimeout(() => {
+            if (!active) return;
+            setBgWebViewUrl(null);
+            setLoading(false);
+            setError(msg);
+          }, 6500);
+        } else {
+          setError(msg);
         }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active && !handedOffToBg) setLoading(false);
       });
 
     return () => {
       active = false;
+      if (bgTimeoutRef.current) {
+        clearTimeout(bgTimeoutRef.current);
+        bgTimeoutRef.current = null;
+      }
     };
-  }, [manga.sourceId, manga.id, chapter.id, chapter.sourceId, initialChapters, downloads]);
+  }, [manga.sourceId, manga.id, chapter.id, chSrc, chapterWebUrl, initialChapters, downloads, applyLoadedPages]);
 
   useEffect(() => {
     if (!resumeToast) return;
@@ -402,9 +437,21 @@ export function ReaderScreen({
       ) : error ? (
         <View style={styles.center}>
           <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity onPress={onBack} style={styles.errorBackBtn}>
-            <Text style={styles.errorBackText}>Go Back</Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <TouchableOpacity onPress={onBack} style={styles.errorBackBtn}>
+              <Text style={styles.errorBackText}>Go Back</Text>
+            </TouchableOpacity>
+            {isCloudflareSource(chSrc) && chapterWebUrl && (
+              <TouchableOpacity
+                onPress={() => setWebViewOpen(true)}
+                style={[styles.errorBackBtn, { backgroundColor: colors.accent }]}
+              >
+                <Text style={[styles.errorBackText, { color: colors.textOnAccent }]}>
+                  Open in WebView
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
       ) : activeMode === "webtoon" ? (
         <FlatList
@@ -651,6 +698,113 @@ export function ReaderScreen({
         </View>
       )}
 
+      {bgWebViewUrl && (
+        <View style={{ width: 0, height: 0, opacity: 0, position: "absolute" }} pointerEvents="none">
+          <WebView
+            ref={bgWebViewRef}
+            source={{ uri: bgWebViewUrl }}
+            javaScriptEnabled
+            domStorageEnabled
+            onLoadEnd={() => {
+              bgWebViewRef.current?.injectJavaScript(`
+                (function() {
+                  var tries = 0;
+                  function check() {
+                    tries++;
+                    var isCf = (document.title || "").indexOf("Just a moment") !== -1;
+                    var imgs = document.querySelectorAll("img").length;
+                    if (!isCf && imgs > 0) {
+                      window.ReactNativeWebView.postMessage(JSON.stringify({
+                        type: "cf_pages",
+                        html: document.documentElement.outerHTML
+                      }));
+                      return;
+                    }
+                    if (tries < 14) setTimeout(check, 450);
+                  }
+                  check();
+                })();
+                true;
+              `);
+            }}
+            onMessage={(event: { nativeEvent: { data: string } }) => {
+              try {
+                const msg = JSON.parse(event.nativeEvent.data);
+                if (msg?.type === "cf_pages" && typeof msg.html === "string") {
+                  const parsed = parseSourcePagesHtml(chSrc, msg.html);
+                  if (parsed.length > 0) {
+                    if (bgTimeoutRef.current) {
+                      clearTimeout(bgTimeoutRef.current);
+                      bgTimeoutRef.current = null;
+                    }
+                    setBgWebViewUrl(null);
+                    setError(null);
+                    setLoading(false);
+                    applyLoadedPages(parsed);
+                  }
+                }
+              } catch {}
+            }}
+          />
+        </View>
+      )}
+      <Modal visible={webViewOpen} animationType="slide" onRequestClose={() => setWebViewOpen(false)}>
+        <View style={{ flex: 1, backgroundColor: colors.bg }}>
+          <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+            <Text style={{ color: colors.text, fontWeight: "700", flex: 1 }}>
+              Verify &amp; Close when loaded
+            </Text>
+            <TouchableOpacity onPress={() => setWebViewOpen(false)}>
+              <X size={20} color={colors.text} />
+            </TouchableOpacity>
+          </View>
+          {chapterWebUrl && (
+            <WebView
+              ref={webViewRef}
+              source={{ uri: chapterWebUrl }}
+              style={{ flex: 1 }}
+              javaScriptEnabled
+              domStorageEnabled
+              onLoadEnd={() => {
+                webViewRef.current?.injectJavaScript(`
+                  (function() {
+                    var tries = 0;
+                    function check() {
+                      tries++;
+                      var isCf = (document.title || "").indexOf("Just a moment") !== -1;
+                      var imgs = document.querySelectorAll("img").length;
+                      if (!isCf && imgs > 0) {
+                        window.ReactNativeWebView.postMessage(JSON.stringify({
+                          type: "cf_pages",
+                          html: document.documentElement.outerHTML
+                        }));
+                        return;
+                      }
+                      if (tries < 20) setTimeout(check, 500);
+                    }
+                    check();
+                  })();
+                  true;
+                `);
+              }}
+              onMessage={(event: { nativeEvent: { data: string } }) => {
+                try {
+                  const msg = JSON.parse(event.nativeEvent.data);
+                  if (msg?.type === "cf_pages" && typeof msg.html === "string") {
+                    const parsed = parseSourcePagesHtml(chSrc, msg.html);
+                    if (parsed.length > 0) {
+                      setWebViewOpen(false);
+                      setError(null);
+                      setLoading(false);
+                      applyLoadedPages(parsed);
+                    }
+                  }
+                } catch {}
+              }}
+            />
+          )}
+        </View>
+      </Modal>
       {/* Reader Settings Bottom Sheet */}
       <Modal
         visible={settingsOpen}

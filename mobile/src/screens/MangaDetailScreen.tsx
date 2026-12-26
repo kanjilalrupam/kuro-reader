@@ -30,8 +30,7 @@ import {
 } from "lucide-react-native";
 import { WebView } from "react-native-webview";
 import { fetchAniListInfo, type AniListMangaInfo } from "../sources/anilist";
-import { parseAsuraDetailsHtml } from "../sources/asurascans";
-import { getChapterPages, getMangaDetails } from "../sources/unified";
+import { getChapterPages, getMangaDetails, isCloudflareSource, parseSourceDetailsHtml } from "../sources/unified";
 import {
   mangaKey,
   useDownloads,
@@ -119,7 +118,7 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Failed to load series";
-      if (manga.sourceId === "asurascans" && manga.webUrl && msg.includes("verification")) {
+      if (isCloudflareSource(manga.sourceId) && manga.webUrl && msg.includes("verification")) {
         handedOffToBgWebView = true;
         setBgWebViewActive(true);
         bgTimeoutRef.current = setTimeout(() => {
@@ -947,10 +946,10 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
                   function check() {
                     tries++;
                     var isCf = (document.title || "").indexOf("Just a moment") !== -1;
-                    var hasChapters = document.querySelectorAll('a[href*="/chapter/"]').length > 0;
+                    var hasChapters = document.querySelectorAll('a[href*="/chapter"], a[href*="chapter-"]').length > 0;
                     if (!isCf && hasChapters) {
                       window.ReactNativeWebView.postMessage(JSON.stringify({
-                        type: "asura_html",
+                        type: "cf_html",
                         html: document.documentElement.outerHTML
                       }));
                       return;
@@ -965,9 +964,9 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
             onMessage={(event: { nativeEvent: { data: string } }) => {
               try {
                 const msg = JSON.parse(event.nativeEvent.data);
-                if (msg?.type === "asura_html" && typeof msg.html === "string") {
-                  const parsed = parseAsuraDetailsHtml(manga.id, msg.html);
-                  if (parsed.chapters.length > 0) {
+                if (msg?.type === "cf_html" && typeof msg.html === "string") {
+                  const parsed = parseSourceDetailsHtml(manga.sourceId, manga.id, msg.html);
+                  if (parsed && parsed.chapters.length > 0) {
                     if (bgTimeoutRef.current) {
                       clearTimeout(bgTimeoutRef.current);
                       bgTimeoutRef.current = null;
@@ -1027,17 +1026,17 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
               javaScriptEnabled
               domStorageEnabled
               onLoadEnd={() => {
-                if (manga.sourceId !== "asurascans") return;
+                if (!isCloudflareSource(manga.sourceId)) return;
                 webViewRef.current?.injectJavaScript(`
                   (function() {
                     var tries = 0;
                     function check() {
                       tries++;
                       var isCf = (document.title || "").indexOf("Just a moment") !== -1;
-                      var hasChapters = document.querySelectorAll('a[href*="/chapter/"]').length > 0;
+                      var hasChapters = document.querySelectorAll('a[href*="/chapter"], a[href*="chapter-"]').length > 0;
                       if (!isCf && hasChapters) {
                         window.ReactNativeWebView.postMessage(JSON.stringify({
-                          type: "asura_html",
+                          type: "cf_html",
                           html: document.documentElement.outerHTML
                         }));
                         return;
@@ -1052,9 +1051,9 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
               onMessage={(event: { nativeEvent: { data: string } }) => {
                 try {
                   const msg = JSON.parse(event.nativeEvent.data);
-                  if (msg?.type === "asura_html" && typeof msg.html === "string" && manga.sourceId === "asurascans") {
-                    const parsed = parseAsuraDetailsHtml(manga.id, msg.html);
-                    if (parsed.chapters.length > 0) {
+                  if (msg?.type === "cf_html" && typeof msg.html === "string" && isCloudflareSource(manga.sourceId)) {
+                    const parsed = parseSourceDetailsHtml(manga.sourceId, manga.id, msg.html);
+                    if (parsed && parsed.chapters.length > 0) {
                       webViewParsedRef.current = parsed;
                       setDetails(parsed);
                       setError(null);
