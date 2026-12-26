@@ -13,6 +13,7 @@ import { ChevronDown, ChevronUp, Download, Check } from "lucide-react-native";
 import { TopBarAvatar } from "../components/TopBarAvatar";
 import { enrichWithAniList } from "../sources/anilist";
 import { getChapterPages, getMangaDetails } from "../sources/unified";
+import { downloadPagesToDisk } from "../storage/downloader";
 import { useDownloads, useLibrary } from "../storage/store";
 import { useTheme } from "../theme";
 import type { Chapter, MangaItem } from "../types";
@@ -135,7 +136,8 @@ export function UpdatesScreen({
     if (downloads[key]) return;
     setDownloadingKey(key);
     try {
-      const pages = await getChapterPages(ch.sourceId || manga.sourceId, ch.id);
+      const remotePages = await getChapterPages(ch.sourceId || manga.sourceId, ch.id);
+      const { pages, sizeBytes } = await downloadPagesToDisk(key, remotePages);
       await saveDownloadedChapter({
         key,
         sourceId: ch.sourceId || manga.sourceId,
@@ -145,7 +147,7 @@ export function UpdatesScreen({
         chapterId: ch.id,
         chapterTitle: ch.title,
         pages,
-        sizeBytes: pages.length * 320 * 1024,
+        sizeBytes,
         downloadedAt: Date.now(),
       });
     } finally {

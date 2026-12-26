@@ -30,7 +30,8 @@ import {
 } from "lucide-react-native";
 import { WebView } from "react-native-webview";
 import { fetchAniListInfo, type AniListMangaInfo } from "../sources/anilist";
-import { getChapterPages, getMangaDetails, isCloudflareSource, parseSourceDetailsHtml } from "../sources/unified";
+import { downloadPagesToDisk } from "../storage/downloader";
+import { getChapterPages, getChapterWebUrl, getMangaDetails, isCloudflareSource, parseSourceDetailsHtml, parseSourcePagesHtml } from "../sources/unified";
 import {
   mangaKey,
   useDownloads,
@@ -96,6 +97,10 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
   const [bgWebViewActive, setBgWebViewActive] = useState(false);
   const bgWebViewRef = useRef<WebView<{}> | null>(null);
   const bgTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [dlBgTask, setDlBgTask] = useState<{ url: string; sourceId: string } | null>(null);
+  const dlBgRef = useRef<WebView<{}> | null>(null);
+  const dlResolveRef = useRef<((pages: import("../types").PageItem[]) => void) | null>(null);
+  const dlRejectRef = useRef<((err: Error) => void) | null>(null);
 
   const applyWebViewDetails = (parsed: MangaDetails) => {
     const merged: MangaDetails = {
@@ -234,6 +239,34 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
     return asc.find((c) => !readSet.has(c.id)) ?? asc[0];
   }, [activeChapters, libraryEntry, readSet]);
 
+  function fetchPagesViaBgWebView(sourceId: string, chapterId: string): Promise<import("../types").PageItem[]> {
+    const url = getChapterWebUrl(sourceId, chapterId);
+    if (!url) return Promise.reject(new Error("No chapter URL for WebView download"));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        dlResolveRef.current = null;
+        dlRejectRef.current = null;
+        setDlBgTask(null);
+        reject(new Error("Verification required. Open the chapter or WebView once to verify."));
+      }, 8000);
+      dlResolveRef.current = (pages) => {
+        clearTimeout(timer);
+        dlResolveRef.current = null;
+        dlRejectRef.current = null;
+        setDlBgTask(null);
+        resolve(pages);
+      };
+      dlRejectRef.current = (err) => {
+        clearTimeout(timer);
+        dlResolveRef.current = null;
+        dlRejectRef.current = null;
+        setDlBgTask(null);
+        reject(err);
+      };
+      setDlBgTask({ url, sourceId });
+    });
+  }
+
   async function downloadChapter(ch: Chapter) {
     if (!details) return;
     const srcId = ch.sourceId || details.sourceId;
@@ -241,7 +274,19 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
     if (downloads[key]) return;
     setDownloadingChId(ch.id);
     try {
-      const pages = await getChapterPages(srcId, ch.id);
+      let remotePages: import("../types").PageItem[];
+      try {
+        remotePages = await getChapterPages(srcId, ch.id);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "";
+        if (isCloudflareSource(srcId) && msg.includes("verification")) {
+          remotePages = await fetchPagesViaBgWebView(srcId, ch.id);
+        } else {
+          throw err;
+        }
+      }
+      if (remotePages.length === 0) throw new Error("No pages found");
+      const { pages, sizeBytes } = await downloadPagesToDisk(key, remotePages);
       await saveDownloadedChapter({
         key,
         sourceId: srcId,
@@ -251,11 +296,14 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
         chapterId: ch.id,
         chapterTitle: ch.title,
         pages,
-        sizeBytes: pages.length * 320 * 1024,
+        sizeBytes,
         downloadedAt: Date.now(),
       });
-    } catch {
-      Alert.alert("Download failed", "Could not download chapter pages.");
+    } catch (e) {
+      Alert.alert(
+        "Download failed",
+        e instanceof Error ? e.message : "Could not download chapter pages."
+      );
     } finally {
       setDownloadingChId(null);
     }
@@ -946,6 +994,49 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
           </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
+      {dlBgTask && (
+        <View style={{ width: 0, height: 0, opacity: 0, position: "absolute" }} pointerEvents="none">
+          <WebView
+            ref={dlBgRef}
+            source={{ uri: dlBgTask.url }}
+            javaScriptEnabled
+            domStorageEnabled
+            onLoadEnd={() => {
+              dlBgRef.current?.injectJavaScript(`
+                (function() {
+                  var tries = 0;
+                  function check() {
+                    tries++;
+                    var isCf = (document.title || "").indexOf("Just a moment") !== -1;
+                    var imgs = document.querySelectorAll("img").length;
+                    if (!isCf && imgs > 0) {
+                      window.ReactNativeWebView.postMessage(JSON.stringify({
+                        type: "cf_dl_pages",
+                        html: document.documentElement.outerHTML
+                      }));
+                      return;
+                    }
+                    if (tries < 16) setTimeout(check, 450);
+                  }
+                  check();
+                })();
+                true;
+              `);
+            }}
+            onMessage={(event: { nativeEvent: { data: string } }) => {
+              try {
+                const msg = JSON.parse(event.nativeEvent.data);
+                if (msg?.type === "cf_dl_pages" && typeof msg.html === "string") {
+                  const parsed = parseSourcePagesHtml(dlBgTask.sourceId, msg.html);
+                  if (parsed.length > 0 && dlResolveRef.current) {
+                    dlResolveRef.current(parsed);
+                  }
+                }
+              } catch {}
+            }}
+          />
+        </View>
+      )}
       {bgWebViewActive && manga.webUrl && (
         <View style={{ width: 0, height: 0, opacity: 0, position: "absolute" }} pointerEvents="none">
           <WebView

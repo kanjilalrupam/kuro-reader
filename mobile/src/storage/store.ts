@@ -1,3 +1,4 @@
+import { deleteChapterFiles } from "./downloader";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { Session, User } from "@supabase/supabase-js";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -807,6 +808,7 @@ export function useDownloads() {
   }, []);
 
   const removeDownloadedChapter = useCallback(async (key: string) => {
+    await deleteChapterFiles(key);
     const raw = await AsyncStorage.getItem(DOWNLOADS_KEY);
     const cur: Record<string, DownloadedChapter> = raw ? (JSON.parse(raw) as Record<string, DownloadedChapter>) : {};
     delete cur[key];
@@ -819,7 +821,10 @@ export function useDownloads() {
     const raw = await AsyncStorage.getItem(DOWNLOADS_KEY);
     const cur: Record<string, DownloadedChapter> = raw ? (JSON.parse(raw) as Record<string, DownloadedChapter>) : {};
     for (const k of Object.keys(cur)) {
-      if (cur[k].sourceId === sourceId && cur[k].mangaId === mangaId) delete cur[k];
+      if (cur[k].sourceId === sourceId && cur[k].mangaId === mangaId) {
+        await deleteChapterFiles(k);
+        delete cur[k];
+      }
     }
     await AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(cur));
     setDownloads(cur);
