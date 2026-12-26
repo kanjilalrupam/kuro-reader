@@ -99,9 +99,8 @@ export function parseAsuraDetailsHtml(slug: string, html: string): MangaDetails 
 
   const chapters: Chapter[] = [];
   const seen = new Set<string>();
-  for (const m of html.matchAll(chRe)) {
-    const chSlug = m[2];
-    if (seen.has(chSlug)) continue;
+  const addMatch = (chSlug: string) => {
+    if (!chSlug || seen.has(chSlug)) return;
     seen.add(chSlug);
     const numMatch = chSlug.match(/(\d+(?:\.\d+)?)/);
     const num = numMatch ? parseFloat(numMatch[1]) : null;
@@ -114,6 +113,12 @@ export function parseAsuraDetailsHtml(slug: string, html: string): MangaDetails 
       lang: "en",
       scanlator: "Asura Scans",
     });
+  };
+  for (const m of html.matchAll(chRe)) addMatch(m[2]);
+  if (chapters.length === 0) {
+    for (const m of html.matchAll(/href=["'][^"']*\/chapter\/([^"'?#]+)["']/g)) {
+      addMatch(m[1]);
+    }
   }
 
   return {

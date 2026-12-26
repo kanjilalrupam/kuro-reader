@@ -94,11 +94,19 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
   const [webViewOpen, setWebViewOpen] = useState(false);
   const webViewRef = useRef<WebView<{}> | null>(null);
   const webViewParsedRef = useRef<MangaDetails | null>(null);
+  const [bgWebViewActive, setBgWebViewActive] = useState(false);
+  const bgWebViewRef = useRef<WebView<{}> | null>(null);
+  const bgTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = async (isRefresh = false) => {
+    if (bgTimeoutRef.current) {
+      clearTimeout(bgTimeoutRef.current);
+      bgTimeoutRef.current = null;
+    }
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError(null);
+    let handedOffToBgWebView = false;
     try {
       const d = await getMangaDetails(manga.sourceId, manga.id, manga.title);
       setDetails(d);
@@ -110,12 +118,35 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
         );
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load series");
+      const msg = e instanceof Error ? e.message : "Failed to load series";
+      if (manga.sourceId === "asurascans" && manga.webUrl && msg.includes("verification")) {
+        handedOffToBgWebView = true;
+        setBgWebViewActive(true);
+        bgTimeoutRef.current = setTimeout(() => {
+          setBgWebViewActive(false);
+          setLoading(false);
+          setRefreshing(false);
+          setDetails((curr) => {
+            if (!curr) setError(msg);
+            return curr;
+          });
+        }, 6500);
+      } else if (!isRefresh) {
+        setError(msg);
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!handedOffToBgWebView) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   };
+
+  useEffect(() => {
+    return () => {
+      if (bgTimeoutRef.current) clearTimeout(bgTimeoutRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     void load();
@@ -902,6 +933,58 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
           </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
+      {bgWebViewActive && manga.webUrl && (
+        <View style={{ width: 0, height: 0, opacity: 0, position: "absolute" }} pointerEvents="none">
+          <WebView
+            ref={bgWebViewRef}
+            source={{ uri: manga.webUrl }}
+            javaScriptEnabled
+            domStorageEnabled
+            onLoadEnd={() => {
+              bgWebViewRef.current?.injectJavaScript(`
+                (function() {
+                  var tries = 0;
+                  function check() {
+                    tries++;
+                    var isCf = (document.title || "").indexOf("Just a moment") !== -1;
+                    var hasChapters = document.querySelectorAll('a[href*="/chapter/"]').length > 0;
+                    if (!isCf && hasChapters) {
+                      window.ReactNativeWebView.postMessage(JSON.stringify({
+                        type: "asura_html",
+                        html: document.documentElement.outerHTML
+                      }));
+                      return;
+                    }
+                    if (tries < 12) setTimeout(check, 450);
+                  }
+                  check();
+                })();
+                true;
+              `);
+            }}
+            onMessage={(event: { nativeEvent: { data: string } }) => {
+              try {
+                const msg = JSON.parse(event.nativeEvent.data);
+                if (msg?.type === "asura_html" && typeof msg.html === "string") {
+                  const parsed = parseAsuraDetailsHtml(manga.id, msg.html);
+                  if (parsed.chapters.length > 0) {
+                    if (bgTimeoutRef.current) {
+                      clearTimeout(bgTimeoutRef.current);
+                      bgTimeoutRef.current = null;
+                    }
+                    webViewParsedRef.current = parsed;
+                    setDetails(parsed);
+                    setError(null);
+                    setLoading(false);
+                    setRefreshing(false);
+                    setBgWebViewActive(false);
+                  }
+                }
+              } catch {}
+            }}
+          />
+        </View>
+      )}
       <Modal
         visible={webViewOpen}
         animationType="slide"
