@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { BookMarked, Compass, Search, Sparkles } from "lucide-react";
+import { BookMarked, Compass, Search, Sparkles, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { MangaCard } from "@/components/MangaCard";
 import { useLibrary } from "@/lib/storage";
@@ -18,7 +18,7 @@ const CATEGORIES: Array<"All" | LibraryCategory> = [
 ];
 
 export default function LibraryPage() {
-  const { list, hydrated } = useLibrary();
+  const { list, hydrated, removeManga } = useLibrary();
   const [category, setCategory] = useState<"All" | LibraryCategory>("All");
   const [filter, setFilter] = useState("");
 
@@ -120,16 +120,29 @@ export default function LibraryPage() {
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
             {filtered.map((entry) => (
-              <MangaCard
-                key={`${entry.manga.sourceId}:${entry.manga.id}`}
-                manga={entry.manga}
-                badge={entry.category}
-                subtitle={
-                  entry.lastReadChapterTitle
-                    ? `Last: ${entry.lastReadChapterTitle}`
-                    : `${entry.readChapterIds.length} read`
-                }
-              />
+              <div key={`${entry.manga.sourceId}:${entry.manga.id}`} className="relative group">
+                <MangaCard
+                  manga={entry.manga}
+                  badge={entry.category}
+                  subtitle={
+                    entry.lastReadChapterTitle
+                      ? `Last: ${entry.lastReadChapterTitle}`
+                      : `${entry.readChapterIds.length} read`
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    removeManga(entry.manga.sourceId, entry.manga.id);
+                  }}
+                  title="Remove from Library"
+                  className="absolute top-2 right-2 z-10 p-1.5 rounded-lg bg-zinc-950/85 hover:bg-red-600 border border-zinc-700/80 text-zinc-300 hover:text-white opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
             ))}
           </div>
         )}

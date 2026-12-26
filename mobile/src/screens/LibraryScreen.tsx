@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  Alert,
   Dimensions,
   Image,
   ScrollView,
@@ -17,6 +18,7 @@ import {
   Plus,
   Search,
   Sun,
+  Trash2,
   X,
 } from "lucide-react-native";
 import { applyCachedAniList, enrichWithAniList, hydrateAniListCache } from "../sources/anilist";
@@ -50,6 +52,7 @@ function EditorialCard({
   topBadge,
   onPress,
   onQuickAdd,
+  onRemove,
   isSaved,
 }: {
   manga: MangaItem;
@@ -58,6 +61,7 @@ function EditorialCard({
   topBadge?: string;
   onPress: () => void;
   onQuickAdd?: () => void;
+  onRemove?: () => void;
   isSaved?: boolean;
 }) {
   const { colors } = useTheme();
@@ -95,6 +99,16 @@ function EditorialCard({
             <Plus size={14} color="#ffffff" />
           </TouchableOpacity>
         )}
+
+        {onRemove && (
+          <TouchableOpacity
+            onPress={onRemove}
+            style={styles.removeBtn}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Trash2 size={13} color="#fca5a5" />
+          </TouchableOpacity>
+        )}
       </View>
 
       <View style={styles.metaRow}>
@@ -116,7 +130,7 @@ function EditorialCard({
 }
 
 export function LibraryScreen({ onOpenManga, onGoBrowse }: Props) {
-  const { list, entries, addOrUpdateManga } = useLibrary();
+  const { list, entries, addOrUpdateManga, removeManga } = useLibrary();
   const { mode, colors, toggleTheme } = useTheme();
   const [category, setCategory] = useState<"All" | LibraryCategory>("All");
   const [filter, setFilter] = useState("");
@@ -276,6 +290,20 @@ export function LibraryScreen({ onOpenManga, onGoBrowse }: Props) {
               }
               rightMeta={entry.category}
               onPress={() => onOpenManga(entry.manga)}
+              onRemove={() =>
+                Alert.alert(
+                  "Remove from Library",
+                  `Remove "${entry.manga.title}" from your collection?`,
+                  [
+                    { text: "Cancel", style: "cancel" },
+                    {
+                      text: "Remove",
+                      style: "destructive",
+                      onPress: () => void removeManga(entry.manga.sourceId, entry.manga.id),
+                    },
+                  ]
+                )
+              }
             />
           ))}
         </View>
@@ -406,6 +434,19 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   rankText: { color: "#ffffff", fontSize: 11, fontWeight: "700" },
+  removeBtn: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "rgba(9,9,11,0.78)",
+    borderWidth: 1,
+    borderColor: "rgba(248,113,113,0.45)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
   plusBtn: {
     position: "absolute",
     top: 8,
