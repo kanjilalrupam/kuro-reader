@@ -1,3 +1,4 @@
+import { fetchSource } from "./requests";
 import type {
   BrowseResult,
   Chapter,
@@ -99,7 +100,7 @@ export async function browseMangaDex(params: {
     chUrl.searchParams.append("contentRating[]", "safe");
     chUrl.searchParams.append("contentRating[]", "suggestive");
 
-    const chRes = await fetch(chUrl.toString(), { headers: HEADERS });
+    const chRes = await fetchSource(chUrl.toString(), { headers: HEADERS });
     if (!chRes.ok) return { items: [], hasNextPage: false, page };
     const chData = (await chRes.json()) as { data: MdChapter[]; total?: number };
     const ids = Array.from(
@@ -117,7 +118,7 @@ export async function browseMangaDex(params: {
     mUrl.searchParams.append("includes[]", "author");
     for (const id of ids) mUrl.searchParams.append("ids[]", id);
 
-    const mRes = await fetch(mUrl.toString(), { headers: HEADERS });
+    const mRes = await fetchSource(mUrl.toString(), { headers: HEADERS });
     if (!mRes.ok) return { items: [], hasNextPage: false, page };
     const mData = (await mRes.json()) as { data: MdManga[] };
     const mapped = (mData.data ?? []).map((m) => mapManga(m, sourceId));
@@ -158,7 +159,7 @@ export async function browseMangaDex(params: {
     url.searchParams.set("order[followedCount]", "desc");
   }
 
-  const res = await fetch(url.toString(), { headers: HEADERS });
+  const res = await fetchSource(url.toString(), { headers: HEADERS });
   if (!res.ok) return { items: [], hasNextPage: false, page };
   const data = (await res.json()) as { data: MdManga[]; total: number };
   return {
@@ -186,8 +187,8 @@ export async function getMangaDexDetails(
   feedUrl.searchParams.append("contentRating[]", "suggestive");
 
   const [dRes, fRes] = await Promise.all([
-    fetch(detailUrl.toString(), { headers: HEADERS }),
-    fetch(feedUrl.toString(), { headers: HEADERS }),
+    fetchSource(detailUrl.toString(), { headers: HEADERS }),
+    fetchSource(feedUrl.toString(), { headers: HEADERS }),
   ]);
   if (!dRes.ok) throw new Error(`MangaDex error (${dRes.status})`);
 
@@ -201,7 +202,7 @@ export async function getMangaDexDetails(
     const allRaw = [...(fJson.data ?? [])];
     if ((fJson.total ?? 0) > 500) {
       feedUrl.searchParams.set("offset", "500");
-      const fRes2 = await fetch(feedUrl.toString(), { headers: HEADERS }).catch(() => null);
+      const fRes2 = await fetchSource(feedUrl.toString(), { headers: HEADERS }).catch(() => null);
       if (fRes2 && fRes2.ok) {
         const fJson2 = (await fRes2.json()) as { data: MdChapter[] };
         allRaw.push(...(fJson2.data ?? []));
@@ -235,7 +236,7 @@ export async function getMangaDexDetails(
 }
 
 export async function getMangaDexPages(chapterId: string): Promise<PageItem[]> {
-  const res = await fetch(`${API}/at-home/server/${chapterId}`, { headers: HEADERS });
+  const res = await fetchSource(`${API}/at-home/server/${chapterId}`, { headers: HEADERS });
   if (!res.ok) throw new Error(`MangaDex pages error (${res.status})`);
   const data = (await res.json()) as {
     baseUrl: string;

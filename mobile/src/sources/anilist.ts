@@ -28,11 +28,13 @@ export interface AniListMangaInfo {
 const ANILIST_ENDPOINT = "https://graphql.anilist.co";
 const cache = new Map<string, AniListMangaInfo | null>();
 const CACHE_STORAGE_KEY = "kuro.mobile.anilist.meta.v1";
-let cacheHydrated = false;
+let hydration: Promise<void> | undefined;
 
-export async function hydrateAniListCache(): Promise<void> {
-  if (cacheHydrated) return;
-  cacheHydrated = true;
+export function hydrateAniListCache(): Promise<void> {
+  return hydration ??= readCache();
+}
+
+async function readCache() {
   try {
     const raw = await AsyncStorage.getItem(CACHE_STORAGE_KEY);
     if (!raw) return;
@@ -132,7 +134,18 @@ function buildAltTitles(
   return out;
 }
 
-export async function fetchAniListInfo(
+const lookups = new Map<string, Promise<AniListMangaInfo | null>>();
+
+export function fetchAniListInfo(title: string) {
+  const key = cleanTitle(title).toLowerCase();
+  const running = lookups.get(key);
+  if (running) return running;
+  const result = lookupTitle(title).finally(() => lookups.delete(key));
+  lookups.set(key, result);
+  return result;
+}
+
+async function lookupTitle(
   rawTitle: string
 ): Promise<AniListMangaInfo | null> {
   const search = cleanTitle(rawTitle);
@@ -257,12 +270,14 @@ export async function enrichWithAniList<
 
   await hydrateAniListCache();
   const targetSlice = items.slice(0, maxItems);
+  const seen = new Set<string>();
   const uncached: Array<{ idx: number; search: string; key: string }> = [];
 
   for (let i = 0; i < targetSlice.length; i++) {
     const search = cleanTitle(targetSlice[i].title);
     const key = search.toLowerCase();
-    if (search && !cache.has(key)) {
+    if (search && !cache.has(key) && !seen.has(key)) {
+      seen.add(key);
       uncached.push({ idx: i, search, key });
     }
   }

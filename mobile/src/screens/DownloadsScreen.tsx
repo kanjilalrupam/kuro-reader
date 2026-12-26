@@ -1,3 +1,5 @@
+import { TopBarAvatar } from "../components/TopBarAvatar";
+import { hasLocalPages } from "../storage/downloader";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
@@ -16,7 +18,7 @@ import {
   ChevronRight,
   Download,
   Trash2,
-  User,
+  HardDrive,
 } from "lucide-react-native";
 import { useDownloads } from "../storage/store";
 import { useTheme } from "../theme";
@@ -78,7 +80,7 @@ export function DownloadsScreen({
       const prev = map.get(k);
       if (prev) {
         prev.count += 1;
-        prev.sizeBytes += ch.sizeBytes || 0;
+        prev.sizeBytes += hasLocalPages(ch) ? ch.sizeBytes || 0 : 0;
         prev.chapters.push(ch);
       } else {
         map.set(k, {
@@ -88,7 +90,7 @@ export function DownloadsScreen({
           mangaTitle: ch.mangaTitle,
           coverUrl: ch.coverUrl,
           count: 1,
-          sizeBytes: ch.sizeBytes || 0,
+          sizeBytes: hasLocalPages(ch) ? ch.sizeBytes || 0 : 0,
           chapters: [ch],
         });
       }
@@ -99,8 +101,9 @@ export function DownloadsScreen({
     }));
   }, [list]);
 
+  const local = list.filter(hasLocalPages);
   const totalMb = (
-    list.reduce((acc, item) => acc + (item.sizeBytes || 0), 0) /
+    local.reduce((acc, item) => acc + (item.sizeBytes || 0), 0) /
     (1024 * 1024)
   ).toFixed(1);
 
@@ -163,9 +166,6 @@ export function DownloadsScreen({
             )}
             <View>
               <Text style={[styles.title, { color: colors.text }]}>Downloads</Text>
-              <Text style={[styles.sub, { color: colors.textSecondary }]}>
-                {totalMb} MB used · {list.length} {list.length === 1 ? "chapter" : "chapters"} on device
-              </Text>
             </View>
           </View>
           <View style={styles.topActions}>
@@ -193,17 +193,17 @@ export function DownloadsScreen({
                 </Text>
               </TouchableOpacity>
             )}
-            {onOpenAccount && (
-              <TouchableOpacity
-                onPress={onOpenAccount}
-                style={[
-                  styles.accountBtn,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
-                ]}
-              >
-                <User size={18} color={colors.text} />
-              </TouchableOpacity>
-            )}
+            {onOpenAccount && <TopBarAvatar onPress={onOpenAccount} />}
+          </View>
+        </View>
+
+        <View style={[styles.storage, { backgroundColor: colors.accentSoft }]}>
+          <HardDrive size={26} color={colors.accent} />
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.rowTitle, { color: colors.text }]}>{totalMb} MB on device</Text>
+            <Text style={[styles.rowSub, { color: colors.textSecondary }]}>
+              {local.length} {local.length === 1 ? "chapter" : "chapters"} available offline
+            </Text>
           </View>
         </View>
 
@@ -235,7 +235,7 @@ export function DownloadsScreen({
 
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: colors.text }]}>
-            Saved Offline
+            Saved series
           </Text>
           {grouped.length === 0 ? (
             <View
@@ -268,7 +268,7 @@ export function DownloadsScreen({
                   <TouchableOpacity
                     onPress={() => {
                       if (managing) toggleSelect(g.key);
-                      else onOpenSeries(g.sourceId, g.mangaId, g.mangaTitle, g.coverUrl);
+                      else toggleExpand(g.key);
                     }}
                     style={styles.seriesHeader}
                   >
@@ -295,26 +295,20 @@ export function DownloadsScreen({
                         {g.mangaTitle}
                       </Text>
                       <Text style={[styles.rowSub, { color: colors.textSecondary }]}>
-                        {g.count} {g.count === 1 ? "chapter" : "chapters"} · {mb} MB
+                        {g.count} {g.count === 1 ? "chapter" : "chapters"} · {g.chapters.every(hasLocalPages) ? mb + " MB" : "Internet needed for some pages"}
                       </Text>
                     </View>
-                    {!managing && (
-                      <TouchableOpacity
-                        onPress={() => toggleExpand(g.key)}
-                        hitSlop={10}
-                        style={styles.expandBtn}
-                      >
-                        {isExp ? (
-                          <ChevronDown size={18} color={colors.textSecondary} />
-                        ) : (
-                          <ChevronRight size={18} color={colors.textSecondary} />
-                        )}
-                      </TouchableOpacity>
-                    )}
+                    {!managing && (isExp
+                      ? <ChevronDown size={20} color={colors.textSecondary} />
+                      : <ChevronRight size={20} color={colors.textSecondary} />)}
                   </TouchableOpacity>
 
                   {isExp && !managing && (
                     <View style={[styles.chList, { borderTopColor: colors.border }]}>
+                      <TouchableOpacity style={styles.chRow} onPress={() => onOpenSeries(g.sourceId, g.mangaId, g.mangaTitle, g.coverUrl)}>
+                        <Text style={{ color: colors.accent, fontWeight: "600" }}>View series</Text>
+                        <ChevronRight size={16} color={colors.accent} />
+                      </TouchableOpacity>
                       {g.chapters.map((ch) => (
                         <View key={ch.key} style={styles.chRow}>
                           <TouchableOpacity
@@ -346,11 +340,15 @@ export function DownloadsScreen({
                               {ch.chapterTitle}
                             </Text>
                             <Text style={[styles.chSub, { color: colors.textSecondary }]}>
-                              {ch.pages.length} pages · {(ch.sizeBytes / (1024 * 1024)).toFixed(1)} MB
+                              {ch.pages.length} pages · {hasLocalPages(ch) ? (ch.sizeBytes / (1024 * 1024)).toFixed(1) + " MB" : "Requires internet"}
                             </Text>
                           </TouchableOpacity>
                           <TouchableOpacity
-                            onPress={() => void removeDownloadedChapter(ch.key)}
+                            accessibilityLabel={"Delete " + ch.chapterTitle}
+                            onPress={() => Alert.alert("Remove download?", ch.chapterTitle, [
+                              { text: "Cancel", style: "cancel" },
+                              { text: "Delete", style: "destructive", onPress: () => void removeDownloadedChapter(ch.key) },
+                            ])}
                             hitSlop={8}
                             style={styles.trashBtn}
                           >
@@ -378,6 +376,7 @@ export function DownloadsScreen({
           </TouchableOpacity>
         )}
 
+        <Text style={[styles.sectionTitle, { color: colors.text }]}>Download settings</Text>
         <View
           style={[
             styles.prefsCard,
@@ -389,6 +388,7 @@ export function DownloadsScreen({
               Download on Wi-Fi only
             </Text>
             <Switch
+              thumbColor={colors.surface}
               value={wifiOnly}
               onValueChange={(v) => void savePrefs({ wifiOnly: v })}
               trackColor={{ true: colors.accent, false: colors.surfaceAlt }}
@@ -400,6 +400,7 @@ export function DownloadsScreen({
               Delete after reading
             </Text>
             <Switch
+              thumbColor={colors.surface}
               value={deleteAfterRead}
               onValueChange={(v) => void savePrefs({ deleteAfterRead: v })}
               trackColor={{ true: colors.accent, false: colors.surfaceAlt }}
@@ -422,8 +423,7 @@ const styles = StyleSheet.create({
   },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 10, flex: 1 },
   iconBtn: { padding: 4 },
-  title: { fontSize: 22, fontWeight: "700" },
-  sub: { fontSize: 12, marginTop: 2 },
+  title: { fontSize: 29, letterSpacing: -1, fontWeight: "800" },
   topActions: { flexDirection: "row", alignItems: "center", gap: 8 },
   manageBtn: {
     paddingHorizontal: 12,
@@ -432,16 +432,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   manageLink: { fontSize: 13, fontWeight: "600" },
-  accountBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  storage: { flexDirection: "row", alignItems: "center", gap: 14, padding: 18, borderRadius: 20 },
   section: { gap: 10 },
-  sectionTitle: { fontSize: 15, fontWeight: "700" },
+  sectionTitle: { fontSize: 17, fontWeight: "700" },
   emptyBox: {
     borderRadius: 14,
     borderWidth: 1,
@@ -456,7 +449,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
     padding: 12,
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
   },
   seriesCard: {
@@ -470,9 +463,9 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 12,
   },
-  expandBtn: { padding: 4 },
   chList: { borderTopWidth: 1, paddingHorizontal: 12, paddingVertical: 6 },
   chRow: {
+    minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
     paddingVertical: 8,
@@ -489,8 +482,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  thumb: { width: 42, height: 58, borderRadius: 6 },
-  rowTitle: { fontSize: 14, fontWeight: "600" },
+  thumb: { width: 50, height: 75, borderRadius: 10 },
+  rowTitle: { fontSize: 16, fontWeight: "700" },
   rowSub: { fontSize: 12, marginTop: 2 },
   deleteBar: {
     flexDirection: "row",
@@ -498,7 +491,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 8,
     paddingVertical: 13,
-    borderRadius: 12,
+    borderRadius: 16,
   },
   deleteBarText: { fontSize: 14, fontWeight: "700" },
   prefsCard: { borderRadius: 14, borderWidth: 1, overflow: "hidden" },

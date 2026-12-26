@@ -1,8 +1,12 @@
+import { hasLocalPages } from "../storage/downloader";
+import { Image as CachedImage } from "expo-image";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
   AppState,
-  Dimensions,
+  useWindowDimensions,
+  ScrollView,
   FlatList,
   Image,
   Modal,
@@ -24,8 +28,8 @@ import {
   Settings,
   X,
 } from "lucide-react-native";
-import { WebView } from "react-native-webview";
-import { getChapterPages, getChapterWebUrl, getMangaDetails, isCloudflareSource, parseSourcePagesHtml } from "../sources/unified";
+import { ChapterWebView } from "../components/ChapterWebView";
+import { getChapterPages, getChapterWebUrl, getMangaDetails, isCloudflareSource } from "../sources/unified";
 import {
   mangaKey,
   useDownloads,
@@ -34,7 +38,7 @@ import {
   useLibrary,
   useReaderSettings,
 } from "../storage/store";
-import { useTheme } from "../theme";
+import { DARK_COLORS } from "../theme";
 import type { Chapter, FitMode, MangaItem, PageItem, ReadingMode } from "../types";
 
 interface Props {
@@ -45,17 +49,20 @@ interface Props {
   onChangeChapter: (chapter: Chapter) => void;
 }
 
-const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get("window");
+
 const TAP_HINT_KEY = "kuro.mobile.tapHintShown.v1";
 
-function WebtoonPage({
+const WebtoonPage = React.memo(function WebtoonPage({
+  ratios,
   item,
   fitMode,
 }: {
+  ratios: Map<string, number>;
   item: PageItem;
   fitMode: FitMode;
 }) {
-  const [ratio, setRatio] = useState(1.42);
+  const { width: SCREEN_W, height: SCREEN_H } = useWindowDimensions();
+  const [ratio, setRatio] = useState(() => ratios.get(item.url) ?? 1.42);
   const [failed, setFailed] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
 
@@ -86,6 +93,7 @@ function WebtoonPage({
       onLoad={(e) => {
         const src = e.nativeEvent?.source;
         if (src && src.width > 0 && src.height > 0) {
+          ratios.set(item.url, src.height / src.width);
           setRatio(src.height / src.width);
         }
       }}
@@ -98,7 +106,7 @@ function WebtoonPage({
       resizeMode="contain"
     />
   );
-}
+});
 
 export function ReaderScreen({
   manga,
@@ -107,12 +115,13 @@ export function ReaderScreen({
   onBack,
   onChangeChapter,
 }: Props) {
-  const { colors } = useTheme();
+  const colors = DARK_COLORS;
+  const { width: SCREEN_W, height: SCREEN_H } = useWindowDimensions();
   const { settings, updateSettings } = useReaderSettings();
-  const { items: historyItems, recordProgress } = useHistory();
+  const { items: historyItems, loaded: historyReady, recordProgress } = useHistory();
   const { paused: historyPaused } = useHistoryPaused();
   const { markChapterRead } = useLibrary();
-  const { downloads } = useDownloads();
+  const { downloads, loaded: downloadsReady } = useDownloads();
 
   const seriesIdKey = mangaKey(manga.sourceId, manga.id);
   const activeMode: ReadingMode =
@@ -125,10 +134,10 @@ export function ReaderScreen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [webViewOpen, setWebViewOpen] = useState(false);
-  const [bgWebViewUrl, setBgWebViewUrl] = useState<string | null>(null);
-  const webViewRef = useRef<WebView<{}> | null>(null);
-  const bgWebViewRef = useRef<WebView<{}> | null>(null);
-  const bgTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [preview, setPreview] = useState<number | null>(null);
+  const [reload, setReload] = useState(0);
+  const [finished, setFinished] = useState(false);
+  const [failedPage, setFailedPage] = useState<number | null>(null);
   const [hudVisible, setHudVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
@@ -136,6 +145,25 @@ export function ReaderScreen({
   const [dimmer, setDimmer] = useState<0 | 0.25 | 0.45>(0);
   const [resumeToast, setResumeToast] = useState<string | null>(null);
   const [tapHintVisible, setTapHintVisible] = useState(false);
+
+  const hudOpacity = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    const fade = Animated.timing(hudOpacity, {
+      toValue: hudVisible ? 1 : 0, duration: 140, useNativeDriver: true,
+    });
+    fade.start();
+    return () => fade.stop();
+  }, [hudVisible, hudOpacity]);
+
+  // The vertical list already mounts ahead. Warm just one remote page in paged mode.
+  useEffect(() => {
+    const next = pages[currentPage + 1];
+    if (activeMode === "webtoon" || !next || !/^https?:/.test(next.url)) return;
+    const timer = setTimeout(() => {
+      void CachedImage.prefetch(next.url, { headers: next.headers, cachePolicy: "disk" }).catch(() => {});
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [activeMode, currentPage, pages]);
 
   const flatListRef = useRef<FlatList<PageItem> | null>(null);
   const scrubberWidthRef = useRef(SCREEN_W - 88);
@@ -146,9 +174,11 @@ export function ReaderScreen({
   latestPageRef.current = currentPage;
   pagesLenRef.current = pages.length;
 
+  const savedPage = useRef(-1);
   const flushProgress = useCallback(() => {
     const total = pagesLenRef.current;
-    if (total === 0 || historyPaused) return;
+    if (total === 0 || historyPaused || savedPage.current === latestPageRef.current) return;
+    savedPage.current = latestPageRef.current;
     void recordProgress({
       sourceId: manga.sourceId,
       mangaId: manga.id,
@@ -159,7 +189,7 @@ export function ReaderScreen({
       chapterTitle: chapter.title,
       page: latestPageRef.current + 1,
       totalPages: total,
-    });
+    }).catch(() => { savedPage.current = -1; });
   }, [
     historyPaused,
     manga.sourceId,
@@ -172,13 +202,23 @@ export function ReaderScreen({
     recordProgress,
   ]);
 
+  const targetPage = useRef<number | null>(null);
+  const scrollAttempts = useRef(0);
+  const retryScroll = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (retryScroll.current) clearTimeout(retryScroll.current);
+  }, []);
+
   const jumpToPage = useCallback(
     (index: number, animated = false) => {
       if (pagesLenRef.current === 0) return;
       const clamped = Math.max(0, Math.min(pagesLenRef.current - 1, index));
+      setFinished(false);
       setCurrentPage(clamped);
       latestPageRef.current = clamped;
       if (activeMode === "webtoon" && flatListRef.current) {
+        scrollAttempts.current = 0;
+        targetPage.current = clamped;
         try {
           flatListRef.current.scrollToIndex({
             index: clamped,
@@ -210,96 +250,92 @@ export function ReaderScreen({
 
   const applyLoadedPages = useCallback(
     (pageList: PageItem[]) => {
+      if (!pageList.length) { setError("No pages available for this chapter."); return; }
       setPages(pageList);
       pagesLenRef.current = pageList.length;
       const saved = historyRef.current.find(
-        (h) => h.chapterId === chapter.id && h.mangaId === manga.id
+        (h) => h.sourceId === manga.sourceId && h.chapterId === chapter.id && h.mangaId === manga.id
       );
       if (saved && saved.page > 1 && pageList.length > 1) {
         const resumeIdx =
-          saved.page < pageList.length ? saved.page : pageList.length - 1;
+          Math.min(saved.page, pageList.length) - 1;
         setCurrentPage(resumeIdx);
         latestPageRef.current = resumeIdx;
         setResumeToast(`Resumed at page ${resumeIdx + 1}`);
-        setTimeout(() => {
-          if (flatListRef.current) {
-            try {
-              flatListRef.current.scrollToIndex({
-                index: resumeIdx,
-                animated: false,
-                viewPosition: 0,
-              });
-            } catch {
-              // fallback handled
-            }
-          }
-        }, 120);
       }
     },
-    [chapter.id, manga.id]
+    [chapter.id, manga.id, manga.sourceId]
   );
 
+  // Store notifications replace the downloads object on every page save.
+  // Read a snapshot once when opening or retrying a chapter.
+  const downloadsRef = useRef(downloads);
+  downloadsRef.current = downloads;
   useEffect(() => {
+    if (!historyReady || !downloadsReady) return;
     let active = true;
-    if (bgTimeoutRef.current) {
-      clearTimeout(bgTimeoutRef.current);
-      bgTimeoutRef.current = null;
-    }
-    setBgWebViewUrl(null);
     setLoading(true);
     setError(null);
     setCurrentPage(0);
     setResumeToast(null);
 
     const dlKey = `${chSrc}:${manga.id}:${chapter.id}`;
-    const offline = downloads[dlKey];
-    let handedOffToBg = false;
+    const offline = downloadsRef.current[dlKey];
 
-    Promise.all([
-      initialChapters && initialChapters.length > 0
-        ? Promise.resolve(initialChapters)
-        : getMangaDetails(manga.sourceId, manga.id).then((d) => d.chapters).catch(() => []),
-      offline ? Promise.resolve(offline.pages) : getChapterPages(chSrc, chapter.id),
-    ])
-      .then(([chList, pageList]) => {
+
+    const request = offline?.pages.length ? Promise.resolve(offline.pages) : getChapterPages(chSrc, chapter.id, reload > 0);
+    if (!initialChapters?.length) {
+      void getMangaDetails(manga.sourceId, manga.id, undefined, { chapterId: chapter.id })
+        .then(details => {
+          const edition = details.sources?.find(src => src.chapters.some(ch => ch.id === chapter.id));
+          if (active) setChapters(edition?.chapters ?? details.chapters);
+        })
+        .catch(() => {});
+    }
+    let timeout: ReturnType<typeof setTimeout>;
+    const deadline = new Promise<never>((_, reject) => {
+      timeout = setTimeout(() => reject(new Error("The source took too long to respond.")), 20000);
+    });
+    Promise.race([request, deadline])
+      .then((pageList) => {
         if (!active) return;
-        setChapters(chList);
+        if (!pageList.length && chapterWebUrl) setWebViewOpen(true);
         applyLoadedPages(pageList);
       })
       .catch((e) => {
         if (!active) return;
         const msg = e instanceof Error ? e.message : "Failed to load pages";
         if (isCloudflareSource(chSrc) && chapterWebUrl && msg.includes("verification")) {
-          handedOffToBg = true;
-          setBgWebViewUrl(chapterWebUrl);
-          bgTimeoutRef.current = setTimeout(() => {
-            if (!active) return;
-            setBgWebViewUrl(null);
-            setLoading(false);
-            setError(msg);
-          }, 6500);
+          setError("This chapter needs to be opened in the source browser.");
+          setWebViewOpen(true);
         } else {
           setError(msg);
         }
       })
       .finally(() => {
-        if (active && !handedOffToBg) setLoading(false);
+        clearTimeout(timeout);
+        if (active) setLoading(false);
       });
 
     return () => {
       active = false;
-      if (bgTimeoutRef.current) {
-        clearTimeout(bgTimeoutRef.current);
-        bgTimeoutRef.current = null;
-      }
+      clearTimeout(timeout);
     };
-  }, [manga.sourceId, manga.id, chapter.id, chSrc, chapterWebUrl, initialChapters, downloads, applyLoadedPages]);
+  }, [manga.sourceId, manga.id, chapter.id, chSrc, chapterWebUrl, initialChapters, historyReady, downloadsReady, reload, applyLoadedPages]);
 
   useEffect(() => {
     if (!resumeToast) return;
     const t = setTimeout(() => setResumeToast(null), 2400);
     return () => clearTimeout(t);
-  }, [resumeToast]);  const ordered = useMemo(
+  }, [resumeToast]);
+
+  useEffect(() => {
+    if (activeMode === "webtoon" && !loading && pages.length) {
+      jumpToPage(latestPageRef.current);
+    }
+  }, [loading, activeMode, pages.length, jumpToPage, SCREEN_W, fitMode]);
+
+  const ordered = useMemo(
     () =>
       [...chapters].sort(
         (a, b) => (a.chapterNumber ?? 0) - (b.chapterNumber ?? 0)
@@ -321,7 +357,7 @@ export function ReaderScreen({
   const nextCh =
     chIdx >= 0 && chIdx < ordered.length - 1 ? ordered[chIdx + 1] : null;
   const nextChDownloaded = nextCh
-    ? Boolean(
+    ? hasLocalPages(
         downloads[`${nextCh.sourceId || manga.sourceId}:${manga.id}:${nextCh.id}`]
       )
     : false;
@@ -355,26 +391,22 @@ export function ReaderScreen({
     };
   }, [flushProgress]);
 
-  const scrubberResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: (evt) => {
-          const w = Math.max(1, scrubberWidthRef.current);
-          const ratio = Math.max(0, Math.min(1, evt.nativeEvent.locationX / w));
-          const target = Math.round(ratio * Math.max(0, pagesLenRef.current - 1));
-          jumpToPage(target, false);
-        },
-        onPanResponderMove: (evt) => {
-          const w = Math.max(1, scrubberWidthRef.current);
-          const ratio = Math.max(0, Math.min(1, evt.nativeEvent.locationX / w));
-          const target = Math.round(ratio * Math.max(0, pagesLenRef.current - 1));
-          jumpToPage(target, false);
-        },
-      }),
-    [jumpToPage]
-  );
+  const scrubberResponder = useMemo(() => {
+    const pageAt = (x: number) => Math.round(
+      Math.max(0, Math.min(1, x / Math.max(1, scrubberWidthRef.current))) *
+      Math.max(0, pagesLenRef.current - 1)
+    );
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onPanResponderGrant: e => setPreview(pageAt(e.nativeEvent.locationX)),
+      onPanResponderMove: e => setPreview(pageAt(e.nativeEvent.locationX)),
+      onPanResponderTerminate: () => setPreview(null),
+      onPanResponderRelease: e => {
+        jumpToPage(pageAt(e.nativeEvent.locationX));
+        setPreview(null);
+      },
+    });
+  }, [jumpToPage]);
 
   function handlePageTap(x: number) {
     if (tapHintVisible) {
@@ -393,10 +425,7 @@ export function ReaderScreen({
     if (x < SCREEN_W * 0.33) {
       if (isRtl) {
         if (currentPage < pages.length - 1) setCurrentPage((p) => p + 1);
-        else if (nextCh) {
-          flushProgress();
-          onChangeChapter(nextCh);
-        }
+        else { setFinished(true); setHudVisible(true); }
       } else {
         if (currentPage > 0) setCurrentPage((p) => p - 1);
         else if (prevCh) {
@@ -413,19 +442,102 @@ export function ReaderScreen({
         }
       } else {
         if (currentPage < pages.length - 1) setCurrentPage((p) => p + 1);
-        else if (nextCh) {
-          flushProgress();
-          onChangeChapter(nextCh);
-        }
+        else { setFinished(true); setHudVisible(true); }
       }
     } else {
       setHudVisible((v) => !v);
     }
   }
 
-  const progressPct =
-    pages.length > 0 ? Math.round(((currentPage + 1) / pages.length) * 100) : 0;
+  const swipe = PanResponder.create({
+    onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 14 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+    onPanResponderRelease: (_, g) => {
+      if (Math.abs(g.dx) > 48) handlePageTap(g.dx < 0 ? SCREEN_W : 0);
+    },
+  });
+  const shownPage = preview ?? currentPage;
+  const progressPct = pages.length > 1 ? shownPage / (pages.length - 1) * 100 : 0;
   const readerBg = settings.oledBlack ? "#000000" : "#121214";
+
+  // Keep measured strip heights when FlatList recycles pages within this chapter.
+  const ratios = useMemo(() => new Map<string, number>(), [pages]);
+  const renderStrip = useCallback(({ item }: { item: PageItem }) => (
+    <TouchableOpacity activeOpacity={1} onPress={() => setHudVisible(v => !v)}>
+      <WebtoonPage item={item} fitMode={fitMode} ratios={ratios} />
+    </TouchableOpacity>
+  ), [fitMode, ratios]);
+
+  // Page counters and scrubber previews change independently of the list.
+  const strips = useMemo(() => (
+    <FlatList
+      ref={flatListRef}
+      data={pages}
+      initialNumToRender={2}
+      maxToRenderPerBatch={2}
+      updateCellsBatchingPeriod={24}
+      windowSize={5}
+      removeClippedSubviews
+      keyExtractor={(item) => String(item.index)}
+      maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+      onScrollBeginDrag={() => {
+        targetPage.current = null;
+        setHudVisible(false);
+      }}
+      onContentSizeChange={() => {
+        // Newly decoded strips can resize above the requested page.
+        const index = targetPage.current;
+        if (index !== null && scrollAttempts.current < 16) {
+          flatListRef.current?.scrollToIndex({ index, animated: false });
+        }
+      }}
+      onScrollToIndexFailed={({ index, averageItemLength }) => {
+        if (scrollAttempts.current++ >= 16) return;
+        if (retryScroll.current) clearTimeout(retryScroll.current);
+        flatListRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
+        retryScroll.current = setTimeout(() => {
+          if (targetPage.current === index) flatListRef.current?.scrollToIndex({ index, animated: false });
+        }, 160);
+      }}
+      onViewableItemsChanged={({ viewableItems }) => {
+        const first = viewableItems[0]?.index;
+        if (first == null) return;
+        if (targetPage.current !== null) return;
+        setCurrentPage(first);
+      }}
+      viewabilityConfig={{ viewAreaCoveragePercentThreshold: 20 }}
+      renderItem={renderStrip}
+      ListFooterComponent={
+        <View style={[styles.endFooter, { backgroundColor: readerBg }]}>
+          <Text style={styles.endLabel}>{chapter.title} finished</Text>
+          {nextCh && (
+            <Text style={styles.endNextSub}>
+              Next: {nextCh.title}
+              {nextChDownloaded ? ", downloaded" : ""}
+            </Text>
+          )}
+          {nextCh && (
+            <TouchableOpacity
+              onPress={() => {
+                flushProgress();
+                onChangeChapter(nextCh);
+              }}
+              style={[styles.endNextBtn, { backgroundColor: colors.accent }]}
+            >
+              <Text style={[styles.endBtnText, { color: colors.textOnAccent }]}>
+                Read {nextCh.title}
+              </Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity onPress={onBack} style={styles.endBackBtn}>
+            <Text style={{ color: "#A8A8B3", fontSize: 13, fontWeight: "600" }}>
+              Go back
+            </Text>
+          </TouchableOpacity>
+        </View>
+      }
+    />
+  ), [pages, renderStrip, readerBg, chapter.title, nextCh, nextChDownloaded, flushProgress,
+      onChangeChapter, onBack, colors.accent, colors.textOnAccent]);
 
   return (
     <View style={[styles.container, { backgroundColor: readerBg }]}>
@@ -436,10 +548,11 @@ export function ReaderScreen({
         </View>
       ) : error ? (
         <View style={styles.center}>
+          <Text style={styles.endLabel}>Couldn’t open chapter</Text>
           <Text style={styles.errorText}>{error}</Text>
           <View style={{ flexDirection: "row", gap: 10 }}>
-            <TouchableOpacity onPress={onBack} style={styles.errorBackBtn}>
-              <Text style={styles.errorBackText}>Go Back</Text>
+            <TouchableOpacity onPress={() => setReload(v => v + 1)} style={styles.errorBackBtn}>
+              <Text style={styles.errorBackText}>Retry</Text>
             </TouchableOpacity>
             {isCloudflareSource(chSrc) && chapterWebUrl && (
               <TouchableOpacity
@@ -453,85 +566,40 @@ export function ReaderScreen({
             )}
           </View>
         </View>
+      ) : finished && activeMode !== "webtoon" ? (
+        <View style={styles.center}>
+          <Text style={styles.endLabel}>{chapter.title} finished</Text>
+          {nextCh && <TouchableOpacity style={[styles.endNextBtn, { backgroundColor: colors.accent }]} onPress={() => onChangeChapter(nextCh)}>
+            <Text numberOfLines={1} style={[styles.endBtnText, { color: colors.textOnAccent }]}>Read {nextCh.title}</Text>
+          </TouchableOpacity>}
+          <TouchableOpacity style={styles.endBackBtn} onPress={() => setFinished(false)}>
+            <Text style={styles.errorBackText}>Return to last page</Text>
+          </TouchableOpacity>
+        </View>
       ) : activeMode === "webtoon" ? (
-        <FlatList
-          ref={flatListRef}
-          data={pages}
-          initialNumToRender={4}
-          maxToRenderPerBatch={4}
-          windowSize={5}
-          removeClippedSubviews
-          keyExtractor={(item) => String(item.index)}
-          onScrollToIndexFailed={(info) => {
-            setTimeout(() => {
-              flatListRef.current?.scrollToOffset({
-                offset: info.averageItemLength * info.index,
-                animated: false,
-              });
-            }, 150);
-          }}
-          onViewableItemsChanged={({ viewableItems }) => {
-            const first = viewableItems[0];
-            if (first && typeof first.index === "number") {
-              setCurrentPage(first.index);
-            }
-          }}
-          viewabilityConfig={{ itemVisiblePercentThreshold: 35 }}
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              activeOpacity={1}
-              onPress={() => {
-                if (settingsOpen) setSettingsOpen(false);
-                else setHudVisible((v) => !v);
-              }}
-            >
-              <WebtoonPage item={item} fitMode={fitMode} />
-            </TouchableOpacity>
-          )}
-          ListFooterComponent={
-            <View style={[styles.endFooter, { backgroundColor: readerBg }]}>
-              <Text style={styles.endLabel}>{chapter.title} finished</Text>
-              {nextCh && (
-                <Text style={styles.endNextSub}>
-                  Next: {nextCh.title}
-                  {nextChDownloaded ? ", downloaded" : ""}
-                </Text>
-              )}
-              {nextCh && (
-                <TouchableOpacity
-                  onPress={() => {
-                    flushProgress();
-                    onChangeChapter(nextCh);
-                  }}
-                  style={[styles.endNextBtn, { backgroundColor: colors.accent }]}
-                >
-                  <Text style={[styles.endBtnText, { color: colors.textOnAccent }]}>
-                    Read {nextCh.title}
-                  </Text>
-                </TouchableOpacity>
-              )}
-              <TouchableOpacity onPress={onBack} style={styles.endBackBtn}>
-                <Text style={{ color: "#A8A8B3", fontSize: 13, fontWeight: "600" }}>
-                  Back to series
-                </Text>
-              </TouchableOpacity>
-            </View>
-          }
-        />
+        strips
       ) : (
         <TouchableOpacity
           activeOpacity={1}
           onPress={(e) => handlePageTap(e.nativeEvent.locationX)}
+          {...swipe.panHandlers}
           style={styles.singleWrap}
         >
-          {pages[currentPage] && (
-            <Image
+          {failedPage === currentPage ? (
+            <TouchableOpacity style={styles.retryPageBtn} onPress={() => setFailedPage(null)}>
+              <RotateCcw size={18} color="white" /><Text style={styles.errorBackText}>Retry page</Text>
+            </TouchableOpacity>
+          ) : pages[currentPage] && (
+            <CachedImage
+              cachePolicy="memory-disk"
+              key={currentPage}
+              onError={() => setFailedPage(currentPage)}
               source={{
                 uri: pages[currentPage].url,
                 headers: pages[currentPage].headers,
               }}
               style={styles.singleImg}
-              resizeMode="contain"
+              contentFit="contain"
             />
           )}
         </TouchableOpacity>
@@ -595,43 +663,53 @@ export function ReaderScreen({
         </View>
       )}
 
-      {hudVisible && (
-        <View style={styles.topHud}>
+      <Animated.View pointerEvents={hudVisible ? "auto" : "none"} accessibilityElementsHidden={!hudVisible}
+        importantForAccessibility={hudVisible ? "auto" : "no-hide-descendants"} style={[styles.topHud, { opacity: hudOpacity }]}>
           <TouchableOpacity
             onPress={() => {
               flushProgress();
               onBack();
             }}
+            accessibilityLabel="Back"
             style={styles.hudIconBtn}
           >
             <ArrowLeft size={19} color="#ECECEE" />
           </TouchableOpacity>
 
-          <Text numberOfLines={1} style={styles.hudTitle}>
-            {manga.title}, {chapter.title}
-          </Text>
+          <View style={{ flex: 1, alignItems: "center", gap: 3 }}>
+            <Text numberOfLines={1} style={styles.hudTitle}>{manga.title}</Text>
+            <Text numberOfLines={1} style={styles.hudChapter}>{chapter.title}</Text>
+          </View>
 
           <TouchableOpacity
+            accessibilityLabel="Reader settings"
             onPress={() => setSettingsOpen(true)}
             style={styles.hudIconBtn}
           >
             <Settings size={18} color="#ECECEE" />
           </TouchableOpacity>
-        </View>
-      )}
+      </Animated.View>
 
-      {hudVisible && (
-        <View style={styles.bottomHud}>
+      {!finished && pages.length > 0 && !loading && !error && (
+        <Animated.View pointerEvents={hudVisible ? "auto" : "none"} accessibilityElementsHidden={!hudVisible}
+          importantForAccessibility={hudVisible ? "auto" : "no-hide-descendants"} style={[styles.bottomHud, { opacity: hudOpacity }]}>
+          {preview !== null && <Text style={styles.preview}>Page {preview + 1} of {pages.length}</Text>}
           <View style={styles.scrubberRow}>
-            <Text style={styles.pageNum}>{currentPage + 1}</Text>
+            <Text style={styles.pageNum}>{shownPage + 1}</Text>
             <View
+              accessible
+              accessibilityRole="adjustable"
+              accessibilityLabel="Page"
+              accessibilityValue={{ min: 1, max: pages.length, now: shownPage + 1 }}
+              accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+              onAccessibilityAction={e => jumpToPage(currentPage + (e.nativeEvent.actionName === "increment" ? 1 : -1))}
               style={styles.scrubberHitArea}
               onLayout={(e) => {
                 scrubberWidthRef.current = e.nativeEvent.layout.width;
               }}
               {...scrubberResponder.panHandlers}
             >
-              <View style={styles.scrubberTrack}>
+              <View pointerEvents="none" style={styles.scrubberTrack}>
                 <View
                   style={[
                     styles.scrubberFill,
@@ -643,7 +721,7 @@ export function ReaderScreen({
                     styles.scrubberThumb,
                     {
                       borderColor: colors.accent,
-                      left: `${Math.max(0, Math.min(95, progressPct - 2))}%`,
+                      left: `${progressPct}%`, marginLeft: -9,
                     },
                   ]}
                 />
@@ -668,7 +746,7 @@ export function ReaderScreen({
             </TouchableOpacity>
 
             <TouchableOpacity
-              onPress={() => setChaptersOpen(true)}
+              onPress={() => { setChapterSearch(""); setChaptersOpen(true); }}
               style={styles.chListBtn}
             >
               <List size={15} color="#ECECEE" />
@@ -695,116 +773,25 @@ export function ReaderScreen({
               <ChevronRight size={16} color={colors.textOnAccent} />
             </TouchableOpacity>
           </View>
-        </View>
+        </Animated.View>
       )}
 
-      {bgWebViewUrl && (
-        <View style={{ width: 0, height: 0, opacity: 0, position: "absolute" }} pointerEvents="none">
-          <WebView
-            ref={bgWebViewRef}
-            source={{ uri: bgWebViewUrl }}
-            javaScriptEnabled
-            domStorageEnabled
-            onLoadEnd={() => {
-              bgWebViewRef.current?.injectJavaScript(`
-                (function() {
-                  var tries = 0;
-                  function check() {
-                    tries++;
-                    var isCf = (document.title || "").indexOf("Just a moment") !== -1;
-                    var imgs = document.querySelectorAll("img").length;
-                    if (!isCf && imgs > 0) {
-                      window.ReactNativeWebView.postMessage(JSON.stringify({
-                        type: "cf_pages",
-                        html: document.documentElement.outerHTML
-                      }));
-                      return;
-                    }
-                    if (tries < 14) setTimeout(check, 450);
-                  }
-                  check();
-                })();
-                true;
-              `);
-            }}
-            onMessage={(event: { nativeEvent: { data: string } }) => {
-              try {
-                const msg = JSON.parse(event.nativeEvent.data);
-                if (msg?.type === "cf_pages" && typeof msg.html === "string") {
-                  const parsed = parseSourcePagesHtml(chSrc, msg.html);
-                  if (parsed.length > 0) {
-                    if (bgTimeoutRef.current) {
-                      clearTimeout(bgTimeoutRef.current);
-                      bgTimeoutRef.current = null;
-                    }
-                    setBgWebViewUrl(null);
-                    setError(null);
-                    setLoading(false);
-                    applyLoadedPages(parsed);
-                  }
-                }
-              } catch {}
-            }}
-          />
-        </View>
+      {webViewOpen && chapterWebUrl && (
+        <ChapterWebView
+          url={chapterWebUrl}
+          sourceId={chSrc}
+          onReady={loadedPages => {
+            applyLoadedPages(loadedPages);
+            setError(null);
+            setLoading(false);
+            setWebViewOpen(false);
+          }}
+          onCancel={() => {
+            setWebViewOpen(false);
+            setError("No chapter pages were ready. Open the source to read there or try again.");
+          }}
+        />
       )}
-      <Modal visible={webViewOpen} animationType="slide" onRequestClose={() => setWebViewOpen(false)}>
-        <View style={{ flex: 1, backgroundColor: colors.bg }}>
-          <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-            <Text style={{ color: colors.text, fontWeight: "700", flex: 1 }}>
-              Verify &amp; Close when loaded
-            </Text>
-            <TouchableOpacity onPress={() => setWebViewOpen(false)}>
-              <X size={20} color={colors.text} />
-            </TouchableOpacity>
-          </View>
-          {chapterWebUrl && (
-            <WebView
-              ref={webViewRef}
-              source={{ uri: chapterWebUrl }}
-              style={{ flex: 1 }}
-              javaScriptEnabled
-              domStorageEnabled
-              onLoadEnd={() => {
-                webViewRef.current?.injectJavaScript(`
-                  (function() {
-                    var tries = 0;
-                    function check() {
-                      tries++;
-                      var isCf = (document.title || "").indexOf("Just a moment") !== -1;
-                      var imgs = document.querySelectorAll("img").length;
-                      if (!isCf && imgs > 0) {
-                        window.ReactNativeWebView.postMessage(JSON.stringify({
-                          type: "cf_pages",
-                          html: document.documentElement.outerHTML
-                        }));
-                        return;
-                      }
-                      if (tries < 20) setTimeout(check, 500);
-                    }
-                    check();
-                  })();
-                  true;
-                `);
-              }}
-              onMessage={(event: { nativeEvent: { data: string } }) => {
-                try {
-                  const msg = JSON.parse(event.nativeEvent.data);
-                  if (msg?.type === "cf_pages" && typeof msg.html === "string") {
-                    const parsed = parseSourcePagesHtml(chSrc, msg.html);
-                    if (parsed.length > 0) {
-                      setWebViewOpen(false);
-                      setError(null);
-                      setLoading(false);
-                      applyLoadedPages(parsed);
-                    }
-                  }
-                } catch {}
-              }}
-            />
-          )}
-        </View>
-      </Modal>
       {/* Reader Settings Bottom Sheet */}
       <Modal
         visible={settingsOpen}
@@ -817,7 +804,7 @@ export function ReaderScreen({
           onPress={() => setSettingsOpen(false)}
           style={styles.sheetBackdrop}
         >
-          <TouchableOpacity activeOpacity={1} style={styles.settingsSheet}>
+          <ScrollView style={{ maxHeight: "90%", flexGrow: 0 }} contentContainerStyle={styles.settingsSheet}>
             <View style={styles.sheetHandle} />
             <View style={styles.settingsHeader}>
               <Text style={styles.settingsTitle}>Reader settings</Text>
@@ -831,8 +818,8 @@ export function ReaderScreen({
               {(
                 [
                   ["webtoon", "Vertical"],
-                  ["single-rtl", "Right-left"],
-                  ["single-ltr", "L-right"],
+                  ["single-rtl", "Right to left"],
+                  ["single-ltr", "Left to right"],
                 ] as Array<[ReadingMode, string]>
               ).map(([k, label]) => {
                 const active = activeMode === k;
@@ -897,7 +884,7 @@ export function ReaderScreen({
               })}
             </View>
 
-            <Text style={styles.settingsLabel}>Brightness / Dimmer</Text>
+            <Text style={styles.settingsLabel}>Page brightness</Text>
             <View style={styles.modeRow}>
               {(
                 [
@@ -931,6 +918,16 @@ export function ReaderScreen({
 
             {[
               {
+                label: "Show page number",
+                value: settings.showPageNumber,
+                onChange: (v: boolean) => void updateSettings({ showPageNumber: v }),
+              },
+              {
+                label: "Pure black background",
+                value: Boolean(settings.oledBlack),
+                onChange: (v: boolean) => void updateSettings({ oledBlack: v }),
+              },
+              {
                 label: "Keep screen on",
                 value: Boolean(settings.keepScreenOn),
                 onChange: (v: boolean) => void updateSettings({ keepScreenOn: v }),
@@ -949,13 +946,14 @@ export function ReaderScreen({
               <View key={t.label} style={styles.toggleRow}>
                 <Text style={{ color: "#ECECEE", fontSize: 14 }}>{t.label}</Text>
                 <Switch
+                  thumbColor="#FFFFFF"
                   value={t.value}
                   onValueChange={t.onChange}
                   trackColor={{ true: colors.accent, false: "#2C2C33" }}
                 />
               </View>
             ))}
-          </TouchableOpacity>
+          </ScrollView>
         </TouchableOpacity>
       </Modal>
 
@@ -985,11 +983,17 @@ export function ReaderScreen({
               />
             </View>
             <FlatList
+              key={chapterSearch || "all"}
               data={filteredChapters}
+              initialScrollIndex={chapterSearch ? 0 : Math.max(0, chIdx - 2)}
+              getItemLayout={(_, index) => ({ length: 56, offset: 56 * index, index })}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={<Text style={styles.settingsLabel}>{chapterSearch ? "No matching chapters" : "Chapter list unavailable"}</Text>}
               keyExtractor={(c) => c.id}
               style={{ maxHeight: SCREEN_H * 0.5 }}
               renderItem={({ item }) => {
                 const isCur = item.id === chapter.id;
+                const saved = hasLocalPages(downloads[`${item.sourceId || manga.sourceId}:${manga.id}:${item.id}`]);
                 return (
                   <TouchableOpacity
                     onPress={() => {
@@ -1001,7 +1005,7 @@ export function ReaderScreen({
                     }}
                     style={[
                       styles.chRow,
-                      isCur && { backgroundColor: "rgba(255,138,101,0.14)" },
+                      isCur && { backgroundColor: "rgba(184,165,255,0.16)" },
                     ]}
                   >
                     <Text
@@ -1013,6 +1017,7 @@ export function ReaderScreen({
                     >
                       {item.title}
                     </Text>
+                    {saved && !isCur && <Text style={{ color: colors.accent, fontSize: 12 }}>Offline</Text>}
                     {isCur && (
                       <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "700" }}>
                         Current, page {currentPage + 1}
@@ -1037,7 +1042,7 @@ const styles = StyleSheet.create({
   errorBackBtn: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 10, backgroundColor: "#26262C" },
   errorBackText: { color: "#ECECEE", fontSize: 13, fontWeight: "600" },
   singleWrap: { flex: 1, justifyContent: "center", alignItems: "center" },
-  singleImg: { width: SCREEN_W, height: SCREEN_H },
+  singleImg: { width: "100%", height: "100%" },
   failedBox: {
     backgroundColor: "#1C1C20",
     alignItems: "center",
@@ -1077,22 +1082,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 16,
-    backgroundColor: "rgba(18,18,20,0.9)",
+    backgroundColor: "rgba(21,20,33,0.95)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.1)",
   },
   hudIconBtn: {
-    width: 38,
-    height: 38,
+    width: 48,
+    height: 48,
     borderRadius: 12,
     backgroundColor: "rgba(255,255,255,0.08)",
     alignItems: "center",
     justifyContent: "center",
   },
-  hudTitle: { flex: 1, color: "#ECECEE", fontSize: 13, fontWeight: "700" },
+  hudChapter: { fontSize: 13, color: "#C6BEDC" },
+  hudTitle: { color: "#FFFFFF", fontSize: 16, fontWeight: "700" },
   resumeToast: {
     position: "absolute",
-    top: 74,
+    top: 88,
     alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
@@ -1107,20 +1113,21 @@ const styles = StyleSheet.create({
   resumeToastText: { color: "#ECECEE", fontSize: 12, fontWeight: "600" },
   bottomHud: {
     position: "absolute",
-    bottom: 14,
-    left: 24,
-    right: 24,
-    borderRadius: 18,
-    backgroundColor: "rgba(18,18,20,0.92)",
+    bottom: 12,
+    left: 12,
+    right: 12,
+    borderRadius: 24,
+    backgroundColor: "rgba(21,20,33,0.97)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.1)",
     paddingHorizontal: 14,
-    paddingVertical: 12,
-    gap: 10,
+    paddingBottom: 12,
+    paddingTop: 3,
   },
+  preview: { color: "#CCBBFF", fontWeight: "700", textAlign: "center", paddingTop: 10 },
   scrubberRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   pageNum: { color: "#A8A8B3", fontSize: 12, fontWeight: "600", minWidth: 26, textAlign: "center" },
-  scrubberHitArea: { flex: 1, height: 24, justifyContent: "center" },
+  scrubberHitArea: { flex: 1, height: 48, justifyContent: "center" },
   scrubberTrack: {
     height: 4,
     backgroundColor: "rgba(255,255,255,0.16)",
@@ -1130,9 +1137,9 @@ const styles = StyleSheet.create({
   scrubberFill: { height: 4, borderRadius: 999 },
   scrubberThumb: {
     position: "absolute",
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     backgroundColor: "#FFFFFF",
     borderWidth: 2.5,
   },
@@ -1146,18 +1153,18 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 12,
-    height: 38,
-    borderRadius: 10,
+    flex: 1, justifyContent: "center",
+    minHeight: 48,
+    borderRadius: 14,
     backgroundColor: "rgba(255,255,255,0.08)",
   },
   chListBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    paddingHorizontal: 12,
-    height: 38,
-    borderRadius: 10,
+    flex: 1, justifyContent: "center",
+    minHeight: 48,
+    borderRadius: 14,
     backgroundColor: "rgba(255,255,255,0.08)",
   },
   chNavText: { color: "#ECECEE", fontSize: 12, fontWeight: "700" },
@@ -1191,11 +1198,12 @@ const styles = StyleSheet.create({
   },
   sheetHandle: { width: 38, height: 4, borderRadius: 2, backgroundColor: "#3f3f46", alignSelf: "center" },
   settingsHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 },
-  settingsTitle: { color: "#ECECEE", fontSize: 16, fontWeight: "700" },
+  settingsTitle: { color: "#ECECEE", fontSize: 20, fontWeight: "700" },
   settingsLabel: { color: "#A8A8B3", fontSize: 12, fontWeight: "600" },
   modeRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   modeChip: {
-    paddingHorizontal: 12,
+    flexGrow: 1, alignItems: "center", justifyContent: "center", minHeight: 44,
+    paddingHorizontal: 8,
     paddingVertical: 8,
     borderRadius: 10,
     backgroundColor: "#26262C",
@@ -1205,7 +1213,7 @@ const styles = StyleSheet.create({
   modeChipText: { color: "#A8A8B3", fontSize: 12, fontWeight: "600" },
   toggleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingTop: 4 },
   chJumpInput: {
-    height: 36,
+    height: 48,
     width: 150,
     borderRadius: 8,
     backgroundColor: "#121214",
@@ -1214,22 +1222,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   chRow: {
+    height: 56,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingVertical: 12,
     paddingHorizontal: 10,
     borderRadius: 10,
   },
   chRowTitle: { color: "#ECECEE", fontSize: 13, flex: 1 },
-  endFooter: { padding: 32, alignItems: "center", gap: 10 },
-  endLabel: { color: "#ECECEE", fontSize: 16, fontWeight: "700" },
+  endFooter: { padding: 32, paddingBottom: 148, alignItems: "center", gap: 10 },
+  endLabel: { color: "#ECECEE", fontSize: 21, fontWeight: "700" },
   endNextSub: { color: "#A8A8B3", fontSize: 13 },
   endNextBtn: {
     marginTop: 6,
     paddingHorizontal: 24,
-    height: 46,
-    borderRadius: 12,
+    minHeight: 52,
+    borderRadius: 16,
     alignItems: "center",
     justifyContent: "center",
   },

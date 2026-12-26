@@ -1,3 +1,4 @@
+import { fetchSource } from "./requests";
 import type {
   BrowseResult,
   Chapter,
@@ -9,6 +10,8 @@ import type {
 const BASE = "https://en-thunderscans.com";
 const UA =
   "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+
+export const pageHeaders = { Referer: BASE + "/", "User-Agent": UA };
 
 function decodeHtml(s: string): string {
   return s
@@ -38,7 +41,7 @@ export async function browseThunderScans(params: {
   }
 
   try {
-    const res = await fetch(url, { headers: { "User-Agent": UA } });
+    const res = await fetchSource(url, { headers: { "User-Agent": UA } });
     if (!res.ok) return { items: [], hasNextPage: false, page: params.page };
     const html = await res.text();
 
@@ -130,7 +133,7 @@ export function parseThunderDetailsHtml(slug: string, html: string): MangaDetail
 
 export async function getThunderDetails(slug: string): Promise<MangaDetails> {
   const url = `${BASE}/comics/${encodeURIComponent(slug)}/`;
-  const res = await fetch(url, {
+  const res = await fetchSource(url, {
     headers: { "User-Agent": UA, Referer: `${BASE}/` },
   });
   if (!res.ok) {
@@ -166,13 +169,13 @@ export function parseThunderPagesHtml(html: string): PageItem[] {
   return unique.map((u, index) => ({
     index,
     url: u,
-    headers: { Referer: `${BASE}/`, "User-Agent": UA },
+    headers: pageHeaders,
   }));
 }
 
 export async function getThunderPages(chapterSlug: string): Promise<PageItem[]> {
   const url = getThunderChapterUrl(chapterSlug);
-  const res = await fetch(url, {
+  const res = await fetchSource(url, {
     headers: { "User-Agent": UA, Referer: `${BASE}/` },
   });
   if (!res.ok) {

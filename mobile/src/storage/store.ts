@@ -1,7 +1,7 @@
 import { deleteChapterFiles } from "./downloader";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { Session, User } from "@supabase/supabase-js";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useCallback, useEffect, useMemo, useState } from "react";
 import { Linking } from "react-native";
 import { fetchAniListInfo, fetchAniListUserMangaList, updateAniListProgress } from "../sources/anilist";
 import { fetchAniListCoversByIds, parseTrackingCsv } from "../sources/csv-import";
@@ -34,16 +34,23 @@ const DEFAULT_SETTINGS: ReaderSettings = {
 };
 
 type Listener = () => void;
-const listeners = new Set<Listener>();
-function notify() {
-  listeners.forEach((fn) => fn());
+const subscriptions = {
+  library: new Set<Listener>(),
+  history: new Set<Listener>(),
+  downloads: new Set<Listener>(),
+  anilist: new Set<Listener>(),
+};
+
+function notify(topic?: keyof typeof subscriptions) {
+  const targets = topic ? [subscriptions[topic]] : Object.values(subscriptions);
+  targets.forEach(listeners => listeners.forEach(fn => fn()));
 }
 
 export function mangaKey(sourceId: string, mangaId: string): string {
   return `${sourceId}:${mangaId}`;
 }
 
-export function useAuth() {
+export function useAuthState() {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [username, setUsername] = useState<string | null>(null);
@@ -105,33 +112,29 @@ export function useAuth() {
 
   useEffect(() => {
     let active = true;
-    supabase.auth
-      .getSession()
-      .then(({ data }) => {
-        if (!active) return;
-        setSession(data.session ?? null);
-        setUser(data.session?.user ?? null);
-        setLoading(false);
-        if (data.session?.user) {
-          void ensureProfile(data.session.user);
-          void syncNow(data.session.user.id);
-        }
-      })
-      .catch(() => {
-        if (active) setLoading(false);
-      });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
-      setUser(nextSession?.user ?? null);
-      if (nextSession?.user) {
-        void ensureProfile(nextSession.user);
-        void syncNow(nextSession.user.id);
-      } else {
-        setUsername(null);
+    let currentId: string | undefined;
+    const applySession = (next: Session | null) => {
+      if (!active) return;
+      setSession(next);
+      setUser(next?.user ?? null);
+      setLoading(false);
+      if (next?.user.id === currentId) return;
+      currentId = next?.user.id;
+      setUsername(null);
+      if (next) {
+        void ensureProfile(next.user);
+        void syncNow(next.user.id);
       }
+    };
+    let receivedEvent = false;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      receivedEvent = true;
+      applySession(session);
+    });
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!receivedEvent) applySession(data.session);
+    }).catch(() => {
+      if (!receivedEvent) applySession(null);
     });
 
     return () => {
@@ -233,6 +236,15 @@ export function useAuth() {
     syncNow: () => (user ? syncNow(user.id) : Promise.resolve()),
   };
 }
+
+export const AuthContext = createContext<ReturnType<typeof useAuthState> | null>(null);
+
+export function useAuth() {
+  const auth = useContext(AuthContext);
+  if (!auth) throw new Error("Missing AuthContext");
+  return auth;
+}
+
 export function useLibrary() {
   const [entries, setEntries] = useState<Record<string, LibraryEntry>>({});
   const [loaded, setLoaded] = useState(false);
@@ -250,9 +262,9 @@ export function useLibrary() {
 
   useEffect(() => {
     void reload();
-    listeners.add(reload);
+    subscriptions.library.add(reload);
     return () => {
-      listeners.delete(reload);
+      subscriptions.library.delete(reload);
     };
   }, [reload]);
 
@@ -274,7 +286,7 @@ export function useLibrary() {
       const next: Record<string, LibraryEntry> = { ...prev, [key]: entry };
       await AsyncStorage.setItem(KEYS.library, JSON.stringify(next));
       setEntries(next);
-      notify();
+      notify("library");
 
       const { data } = await supabase.auth.getUser();
       if (data.user) {
@@ -292,7 +304,7 @@ export function useLibrary() {
     delete next[key];
     await AsyncStorage.setItem(KEYS.library, JSON.stringify(next));
     setEntries(next);
-    notify();
+    notify("library");
 
     const { data } = await supabase.auth.getUser();
     if (data.user) {
@@ -330,7 +342,7 @@ export function useLibrary() {
       };
       await AsyncStorage.setItem(KEYS.library, JSON.stringify(next));
       setEntries(next);
-      notify();
+      notify("library");
 
       const { data } = await supabase.auth.getUser();
       if (data.user) {
@@ -367,9 +379,9 @@ export function useHistory() {
 
   useEffect(() => {
     void reload();
-    listeners.add(reload);
+    subscriptions.history.add(reload);
     return () => {
-      listeners.delete(reload);
+      subscriptions.history.delete(reload);
     };
   }, [reload]);
 
@@ -394,7 +406,7 @@ export function useHistory() {
       const next = [fullEntry, ...filtered].slice(0, 100);
       await AsyncStorage.setItem(KEYS.history, JSON.stringify(next));
       setItems(next);
-      notify();
+      notify("history");
 
       const { data } = await supabase.auth.getUser();
       if (data.user) {
@@ -407,7 +419,7 @@ export function useHistory() {
   const clearHistory = useCallback(async () => {
     await AsyncStorage.setItem(KEYS.history, JSON.stringify([]));
     setItems([]);
-    notify();
+    notify("history");
 
     const { data } = await supabase.auth.getUser();
     if (data.user) {
@@ -421,7 +433,7 @@ export function useHistory() {
     const next = cur.filter((h) => h.id !== id);
     await AsyncStorage.setItem(KEYS.history, JSON.stringify(next));
     setItems(next);
-    notify();
+    notify("history");
   }, []);
 
   return { items, loaded, recordProgress, removeHistoryItem, clearHistory };
@@ -566,7 +578,7 @@ export function useAniListAuth() {
   useEffect(() => {
     void reload();
     const onUpdate = () => void reload();
-    listeners.add(onUpdate);
+    subscriptions.anilist.add(onUpdate);
 
     const handleUrl = async (url?: string | null) => {
       if (!url || !url.startsWith("kuroreader://anilist-callback")) return;
@@ -582,14 +594,14 @@ export function useAniListAuth() {
       };
       await AsyncStorage.setItem(ANILIST_KEY, JSON.stringify(next));
       setAniListSession(next);
-      notify();
+      notify("anilist");
       void importAniListCollectionAndHistory(next.token);
     };
 
     void Linking.getInitialURL().then(handleUrl);
     const sub = Linking.addEventListener("url", (e: { url: string }) => void handleUrl(e.url));
     return () => {
-      listeners.delete(onUpdate);
+      subscriptions.anilist.delete(onUpdate);
       sub.remove();
     };
   }, [reload]);
@@ -597,7 +609,7 @@ export function useAniListAuth() {
   const disconnectAniList = useCallback(async () => {
     await AsyncStorage.removeItem(ANILIST_KEY);
     setAniListSession(null);
-    notify();
+    notify("anilist");
   }, []);
 
   const importAniListNow = useCallback(async () => {
@@ -761,6 +773,7 @@ export interface DownloadQueueItem {
 }
 
 export function useDownloads() {
+  const [loaded, setLoaded] = useState(false);
   const [downloads, setDownloads] = useState<Record<string, DownloadedChapter>>({});
   const [queue, setQueue] = useState<DownloadQueueItem[]>([]);
   const [wifiOnly, setWifiOnly] = useState(true);
@@ -778,15 +791,17 @@ export function useDownloads() {
       }
     } catch {
       // ignore
+    } finally {
+      setLoaded(true);
     }
   }, []);
 
   useEffect(() => {
     void reload();
     const onUpdate = () => void reload();
-    listeners.add(onUpdate);
+    subscriptions.downloads.add(onUpdate);
     return () => {
-      listeners.delete(onUpdate);
+      subscriptions.downloads.delete(onUpdate);
     };
   }, [reload]);
 
@@ -804,7 +819,7 @@ export function useDownloads() {
     cur[entry.key] = entry;
     await AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(cur));
     setDownloads(cur);
-    notify();
+    notify("downloads");
   }, []);
 
   const removeDownloadedChapter = useCallback(async (key: string) => {
@@ -814,7 +829,7 @@ export function useDownloads() {
     delete cur[key];
     await AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(cur));
     setDownloads(cur);
-    notify();
+    notify("downloads");
   }, []);
 
   const removeDownloadedSeries = useCallback(async (sourceId: string, mangaId: string) => {
@@ -828,11 +843,12 @@ export function useDownloads() {
     }
     await AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(cur));
     setDownloads(cur);
-    notify();
+    notify("downloads");
   }, []);
 
   return {
     downloads,
+    loaded,
     list: Object.values(downloads),
     queue,
     setQueue,

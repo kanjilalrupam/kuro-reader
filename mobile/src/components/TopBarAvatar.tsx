@@ -11,13 +11,14 @@ export function TopBarAvatar({ onPress }: { onPress: () => void }) {
 
   return (
     <TouchableOpacity
+      hitSlop={5}
       onPress={onPress}
       accessibilityLabel="Account and settings"
       style={[
         styles.btn,
         {
           backgroundColor: user ? colors.accentSoft : colors.surface,
-          borderColor: user ? colors.accent : colors.border,
+          borderColor: user ? colors.accentSoft : colors.border,
         },
       ]}
     >
@@ -39,5 +40,5 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  initial: { fontSize: 15, fontWeight: "700" },
+  initial: { fontSize: 17, fontWeight: "700" },
 });

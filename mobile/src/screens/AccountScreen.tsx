@@ -18,6 +18,7 @@ import {
   Eye,
   EyeOff,
   LogOut,
+  Download, BookOpen, Palette, Globe, FileInput, ListChecks,
   RefreshCw,
 } from "lucide-react-native";
 import {
@@ -430,31 +431,37 @@ export function AccountScreen({ onBack, onOpenDownloads }: Props) {
         >
           {[
             {
+              icon: Download,
               label: "Downloads",
               value: `${dlMb} MB`,
               onPress: onOpenDownloads,
             },
             {
+              icon: ListChecks,
               label: "AniList",
               value: aniListSession ? `Connected (${aniListSession.name})` : "Not connected",
               onPress: () => setSheet("anilist"),
             },
             {
+              icon: FileInput,
               label: "Import",
               value: "CSV",
               onPress: () => setSheet("csv"),
             },
             {
+              icon: Globe,
               label: "Sources",
               value: `${ACTIVE_SOURCES_LIST.length} active`,
               onPress: () => setSheet("sources"),
             },
             {
+              icon: Palette,
               label: "Appearance",
               value: prefLabel,
               onPress: () => setSheet("appearance"),
             },
             {
+              icon: BookOpen,
               label: "Reader defaults",
               value:
                 settings.readingMode === "webtoon"
@@ -470,6 +477,7 @@ export function AccountScreen({ onBack, onOpenDownloads }: Props) {
                 <View style={[styles.divider, { backgroundColor: colors.border }]} />
               )}
               <TouchableOpacity onPress={item.onPress} style={styles.listRow}>
+                <item.icon size={20} color={colors.accent} />
                 <Text style={[styles.listLabel, { color: colors.text }]}>
                   {item.label}
                 </Text>
@@ -764,10 +772,10 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   backBtn: { width: 40, height: 40, justifyContent: "center" },
-  topTitle: { fontSize: 20, fontWeight: "700" },
+  topTitle: { letterSpacing: -0.5, fontSize: 23, fontWeight: "700" },
   scroll: { padding: 16, gap: 16, paddingBottom: 32 },
   center: { paddingVertical: 40, alignItems: "center" },
-  card: { borderRadius: 16, borderWidth: 1, padding: 16, gap: 12 },
+  card: { borderRadius: 22, borderWidth: 1, padding: 16, gap: 12 },
   profileRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   avatar: {
     width: 44,
@@ -777,7 +785,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   avatarText: { fontSize: 18, fontWeight: "700" },
-  usernameTitle: { fontSize: 16, fontWeight: "700" },
+  usernameTitle: { fontSize: 20, fontWeight: "700" },
   subText: { fontSize: 13 },
   syncChip: {
     flexDirection: "row",
@@ -796,7 +804,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   googleBtn: {
-    height: 46,
+    height: 48,
     borderRadius: 12,
     borderWidth: 1,
     flexDirection: "row",
@@ -814,20 +822,20 @@ const styles = StyleSheet.create({
   },
   tab: { flex: 1, paddingVertical: 8, alignItems: "center", borderRadius: 8 },
   input: {
-    height: 46,
+    height: 48,
     borderRadius: 10,
     borderWidth: 1,
     paddingHorizontal: 12,
     fontSize: 14,
   },
   pwWrap: {
-    height: 46,
+    height: 48,
     borderRadius: 10,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
   },
-  pwInput: { flex: 1, height: 46, paddingHorizontal: 12, fontSize: 14 },
+  pwInput: { flex: 1, height: 48, paddingHorizontal: 12, fontSize: 14 },
   primaryBtn: {
     height: 48,
     borderRadius: 12,
@@ -842,17 +850,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  listCard: { borderRadius: 16, borderWidth: 1, overflow: "hidden" },
+  listCard: { borderRadius: 22, borderWidth: 1, overflow: "hidden" },
   listRow: {
-    minHeight: 52,
+    minHeight: 60,
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 16,
     gap: 10,
   },
   listLabel: { flex: 1, fontSize: 15, fontWeight: "500" },
-  listValue: { fontSize: 13 },
-  divider: { height: 1, marginLeft: 16 },
+  listValue: { maxWidth: "44%", fontSize: 13 },
+  divider: { height: 1, marginLeft: 46 },
   signOutRow: {
     minHeight: 50,
     borderRadius: 14,

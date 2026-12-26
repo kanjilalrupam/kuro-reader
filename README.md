@@ -27,7 +27,7 @@
 ## Download & Install (Android)
 
 1. Go to the [Latest GitHub Release](https://github.com/kanjilalrupam/kuro-reader/releases/latest).
-2. Download `KuroReader-v1.0.0.apk`.
+2. Download `KuroReader-v2.0.0.apk`.
 3. Open the APK on your Android device (allow "Install from unknown sources" if prompted).
 
 ---

@@ -1,3 +1,5 @@
+import { enrichWithAniList } from "../sources/anilist";
+import { CoverBackdrop } from "../components/CoverBackdrop";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -84,6 +86,10 @@ export function BrowseScreen({
     }
   }, [scrollToTopTick]);
 
+  const requestId = useRef(0);
+  const applied = useRef("");
+  useEffect(() => () => { requestId.current++; applied.current = ""; }, []);
+
   const load = useCallback(
     async (
       targetMode: "popular" | "latest" | "search",
@@ -94,8 +100,11 @@ export function BrowseScreen({
       targetQuery?: string,
       isRefresh = false
     ) => {
-      if (isRefresh) setRefreshing(true);
-      else setLoading(true);
+      const id = ++requestId.current;
+      setRefreshing(isRefresh);
+      setLoading(!isRefresh);
+      if (targetPage === 1 && !isRefresh) setItems([]);
+      setHasNextPage(false);
       setError(null);
       try {
         const res = await browseUnified({
@@ -105,23 +114,38 @@ export function BrowseScreen({
           sourceId: targetSourceId,
           query: targetQuery,
           page: targetPage,
-        });
+        }, targetPage === 1 && !isRefresh ? preview => {
+          if (requestId.current === id) setItems(preview);
+        } : undefined, isRefresh);
+        if (requestId.current !== id) return;
         setItems((prev) =>
           targetPage === 1 ? res.items : [...prev, ...res.items]
         );
         setPage(targetPage);
         setHasNextPage(res.hasNextPage);
+        // Titles and artwork can improve after cards are already usable.
+        void enrichWithAniList(res.items, 48).then(enriched => {
+          if (requestId.current !== id) return;
+          setItems(prev => targetPage === 1 ? enriched : [...prev.slice(0, prev.length - res.items.length), ...enriched]);
+        }).catch(() => {});
       } catch (e) {
+        if (requestId.current !== id) return;
         setError(e instanceof Error ? e.message : "Failed to load catalog");
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (requestId.current === id) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     []
   );
 
   useEffect(() => {
+    // Apply all source/format changes together when the sheet closes.
+    const key = JSON.stringify([mode, format, status, sourceId]);
+    if (filterOpen || applied.current === key) return;
+    applied.current = key;
     void load(
       mode,
       format,
@@ -131,19 +155,19 @@ export function BrowseScreen({
       mode === "search" ? query : undefined
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, format, status, sourceId]);
+  }, [mode, format, status, sourceId, filterOpen]);
 
   function handleSearchSubmit(override?: string) {
     const q = (override ?? query).trim();
     if (!q) {
       setMode("popular");
-      void load("popular", format, status, sourceId, 1);
+      if (mode === "popular") void load("popular", format, status, sourceId, 1);
       return;
     }
     if (override) setQuery(override);
     setRecentQueries((prev) => [q, ...prev.filter((x) => x !== q)].slice(0, 5));
     setMode("search");
-    void load("search", format, status, sourceId, 1, q);
+    if (mode === "search") void load("search", format, status, sourceId, 1, q);
   }
 
   function handleReset() {
@@ -153,7 +177,9 @@ export function BrowseScreen({
     setGenre(null);
     setSourceId("all");
     setMode("popular");
-    void load("popular", "all", "all", "all", 1);
+    if (mode === "popular" && format === "all" && status === "all" && sourceId === "all") {
+      void load("popular", "all", "all", "all", 1);
+    }
   }
 
   const activeFilterCount =
@@ -208,7 +234,6 @@ export function BrowseScreen({
                 setQuery("");
                 if (mode === "search") {
                   setMode("popular");
-                  void load("popular", format, status, sourceId, 1);
                 }
               }}
             >
@@ -310,8 +335,8 @@ export function BrowseScreen({
             </Text>
           </TouchableOpacity>
         </View>
-      ) : loading && items.length === 0 ? (
-        <View style={styles.skeletonGrid}>
+      ) : loading && displayedItems.length === 0 ? (
+        <View style={[styles.skeletonGrid, { flex: 1 }]}>
           {Array.from({ length: 9 }).map((_, idx) => (
             <View
               key={idx}
@@ -376,6 +401,7 @@ export function BrowseScreen({
                   { backgroundColor: colors.surface, borderColor: colors.border },
                 ]}
               >
+                <CoverBackdrop uri={spotlight.coverUrl} headers={spotlight.coverHeaders} />
                 {spotlight.coverUrl ? (
                   <Image
                     source={{
@@ -386,39 +412,39 @@ export function BrowseScreen({
                   />
                 ) : null}
                 <View style={styles.spotMeta}>
-                  <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "700" }}>
+                  <Text style={{ color: "#CCBBFF", letterSpacing: 1.6, fontSize: 11, fontWeight: "700" }}>
                     SPOTLIGHT
                   </Text>
                   <Text
                     numberOfLines={2}
-                    style={[styles.spotTitle, { color: colors.text }]}
+                    style={[styles.spotTitle, { color: "#FFFFFF" }]}
                   >
                     {spotlight.title}
                   </Text>
                   <Text
                     numberOfLines={1}
-                    style={{ color: colors.textSecondary, fontSize: 12 }}
+                    style={{ color: "#E5E1F7", fontSize: 12 }}
                   >
                     {spotlight.author || (spotlight.isWebtoon ? "Manhwa" : "Manga")}
                   </Text>
                   {entries[mangaKey(spotlight.sourceId, spotlight.id)] ? (
-                    <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "700" }}>
+                    <Text style={{ color: "#CCBBFF", fontSize: 12, fontWeight: "700" }}>
                       In library
                     </Text>
                   ) : (
                     <TouchableOpacity
                       onPress={() => void addOrUpdateManga(spotlight, "Reading")}
-                      style={[styles.addBtn, { backgroundColor: colors.accent }]}
+                      style={[styles.addBtn, { backgroundColor: "#CCBBFF" }]}
                     >
-                      <Plus size={14} color={colors.textOnAccent} />
+                      <Plus size={14} color={"#211738"} />
                       <Text
                         style={{
-                          color: colors.textOnAccent,
+                          color: "#211738",
                           fontSize: 12,
                           fontWeight: "700",
                         }}
                       >
-                        Add
+                        Add to library
                       </Text>
                     </TouchableOpacity>
                   )}
@@ -446,7 +472,7 @@ export function BrowseScreen({
           }
           onEndReachedThreshold={0.4}
           onEndReached={() => {
-            if (hasNextPage && !loading) {
+            if (hasNextPage && !loading && !refreshing) {
               void load(
                 mode,
                 format,
@@ -684,15 +710,15 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 10,
   },
-  title: { fontSize: 22, fontWeight: "700" },
+  title: { fontSize: 29, letterSpacing: -1, fontWeight: "800" },
   searchRow: { paddingHorizontal: 16, marginBottom: 10 },
   searchWrap: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    height: 44,
+    height: 48,
     paddingHorizontal: 12,
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
   },
   searchInput: { flex: 1, fontSize: 14 },
@@ -703,16 +729,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     marginBottom: 12,
   },
-  modeGroup: { flexDirection: "row", gap: 8 },
+  modeGroup: { flexDirection: "row", gap: 6 },
   modeChip: {
-    height: 36,
+    minHeight: 40,
     paddingHorizontal: 14,
     borderRadius: 999,
     borderWidth: 1,
     justifyContent: "center",
   },
   filterPill: {
-    height: 36,
+    minHeight: 40,
     paddingHorizontal: 12,
     borderRadius: 999,
     borderWidth: 1,
@@ -722,23 +748,23 @@ const styles = StyleSheet.create({
   },
   spotlight: {
     flexDirection: "row",
-    gap: 14,
-    padding: 12,
-    borderRadius: 14,
-    borderWidth: 1,
+    gap: 16,
+    padding: 16,
+    borderRadius: 22,
+    overflow: "hidden",
     marginBottom: 16,
   },
-  spotCover: { width: 82, height: 123, borderRadius: 8 },
+  spotCover: { width: "31%", aspectRatio: 2 / 3, borderRadius: 12 },
   spotMeta: { flex: 1, justifyContent: "space-between", gap: 4 },
-  spotTitle: { fontSize: 16, fontWeight: "700" },
+  spotTitle: { fontSize: 22, fontWeight: "800", letterSpacing: -0.5 },
   addBtn: {
     alignSelf: "flex-start",
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
     paddingHorizontal: 12,
-    height: 34,
-    borderRadius: 8,
+    minHeight: 46,
+    borderRadius: 14,
   },
   grid: { paddingHorizontal: 16, paddingBottom: 28 },
   colWrap: { gap: 12 },
@@ -802,7 +828,7 @@ const styles = StyleSheet.create({
   applyBtn: {
     marginTop: 6,
     height: 48,
-    borderRadius: 12,
+    borderRadius: 16,
     alignItems: "center",
     justifyContent: "center",
   },

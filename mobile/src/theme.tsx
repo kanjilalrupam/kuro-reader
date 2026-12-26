@@ -18,30 +18,30 @@ export interface ThemeColors {
   accentSoft: string;
 }
 
-const DARK_COLORS: ThemeColors = {
-  bg: "#121214",
-  surface: "#1C1C20",
-  surfaceAlt: "#26262C",
-  border: "#2C2C33",
-  text: "#ECECEE",
-  textSecondary: "#A8A8B3",
-  textMuted: "#747480",
-  accent: "#FF8A65",
-  textOnAccent: "#1A0A05",
-  accentSoft: "rgba(255,138,101,0.15)",
+export const DARK_COLORS: ThemeColors = {
+  bg: "#101016",
+  surface: "#1B1B25",
+  surfaceAlt: "#292937",
+  border: "#333342",
+  text: "#FAF9FF",
+  textSecondary: "#C0BDCF",
+  textMuted: "#A09DB3",
+  accent: "#B8A5FF",
+  textOnAccent: "#20143D",
+  accentSoft: "#33294F",
 };
 
 const LIGHT_COLORS: ThemeColors = {
-  bg: "#FBF9F7",
+  bg: "#F7F7FC",
   surface: "#FFFFFF",
-  surfaceAlt: "#F2EFEA",
-  border: "#E6E1DC",
-  text: "#1B1B1F",
-  textSecondary: "#5C5C66",
-  textMuted: "#84848F",
-  accent: "#B23C17",
+  surfaceAlt: "#EDECF5",
+  border: "#E3E2EE",
+  text: "#191827",
+  textSecondary: "#58576D",
+  textMuted: "#716E83",
+  accent: "#6441D8",
   textOnAccent: "#FFFFFF",
-  accentSoft: "rgba(178,60,23,0.12)",
+  accentSoft: "#EBE6FF",
 };
 
 const THEME_KEY = "kuro.mobile.appearance.v3";

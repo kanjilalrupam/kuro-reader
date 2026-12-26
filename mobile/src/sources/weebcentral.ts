@@ -1,3 +1,4 @@
+import { fetchSource } from "./requests";
 import type {
   BrowseResult,
   Chapter,
@@ -9,6 +10,8 @@ import type {
 const BASE = "https://weebcentral.com";
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+export const pageHeaders = { Referer: BASE + "/", "User-Agent": UA };
 
 function decodeHtml(s: string): string {
   return s
@@ -37,7 +40,7 @@ export async function browseWeebCentral(params: {
   const url = `${BASE}/search/data?text=${q}&sort=${sort}&order=Descending&official=Any&anime=Any&adult=Any&display_mode=Full+Display&offset=${offset}`;
 
   try {
-    const res = await fetch(url, { headers: { "User-Agent": UA } });
+    const res = await fetchSource(url, { headers: { "User-Agent": UA } });
     if (!res.ok) return { items: [], hasNextPage: false, page: params.page };
     const html = await res.text();
 
@@ -143,10 +146,10 @@ export function parseWeebCentralDetailsHtml(
 
 export async function getWeebCentralDetails(mangaId: string): Promise<MangaDetails> {
   const [pageRes, chRes] = await Promise.all([
-    fetch(`${BASE}/series/${encodeURIComponent(mangaId)}`, {
+    fetchSource(`${BASE}/series/${encodeURIComponent(mangaId)}`, {
       headers: { "User-Agent": UA },
     }),
-    fetch(`${BASE}/series/${encodeURIComponent(mangaId)}/full-chapter-list`, {
+    fetchSource(`${BASE}/series/${encodeURIComponent(mangaId)}/full-chapter-list`, {
       headers: { "User-Agent": UA },
     }),
   ]);
@@ -174,13 +177,13 @@ export function parseWeebCentralPagesHtml(html: string): PageItem[] {
   return imgs.map((imgUrl, index) => ({
     index,
     url: imgUrl,
-    headers: { Referer: `${BASE}/`, "User-Agent": UA },
+    headers: pageHeaders,
   }));
 }
 
 export async function getWeebCentralPages(chapterId: string): Promise<PageItem[]> {
   const url = `${BASE}/chapters/${encodeURIComponent(chapterId)}/images?is_prev=False&current_page=1&reading_style=long_strip`;
-  const res = await fetch(url, { headers: { "User-Agent": UA } });
+  const res = await fetchSource(url, { headers: { "User-Agent": UA } });
   if (!res.ok) {
     throw new Error(
       res.status === 403

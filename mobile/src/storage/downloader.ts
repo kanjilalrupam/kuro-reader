@@ -70,3 +70,8 @@ export async function deleteChapterFiles(chapterKey: string): Promise<void> {
     // ignore if native module unavailable or already deleted
   }
 }
+
+/** Older builds also saved remote page lists when native storage was unavailable. */
+export function hasLocalPages(chapter?: { pages: { url: string }[] }) {
+  return Boolean(chapter?.pages.length && chapter.pages.every(page => page.url.startsWith("file:")));
+}

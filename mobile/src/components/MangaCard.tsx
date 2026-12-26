@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  Dimensions,
+  useWindowDimensions,
   Image,
   StyleSheet,
   Text,
@@ -10,9 +10,6 @@ import {
 import { useTheme } from "../theme";
 import type { MangaItem } from "../types";
 
-const SCREEN_W = Dimensions.get("window").width;
-const CARD_WIDTH = Math.floor((SCREEN_W - 32 - 24) / 3);
-
 interface Props {
   manga: MangaItem;
   onPress: () => void;
@@ -21,13 +18,15 @@ interface Props {
 
 function MangaCardInner({ manga, onPress, subtitle }: Props) {
   const { colors } = useTheme();
+  const { width } = useWindowDimensions();
+  const cardWidth = Math.floor((width - 56) / 3);
   const formatLabel = manga.isWebtoon ? "Manhwa" : "Manga";
 
   return (
     <TouchableOpacity
       activeOpacity={0.82}
       onPress={onPress}
-      style={styles.card}
+      style={[styles.card, { width: cardWidth }]}
     >
       <View style={[styles.coverWrap, { backgroundColor: colors.surfaceAlt }]}>
         {manga.coverUrl ? (
@@ -67,19 +66,17 @@ export const MangaCard = React.memo(MangaCardInner);
 
 const styles = StyleSheet.create({
   card: {
-    width: CARD_WIDTH,
     marginBottom: 14,
     gap: 5,
   },
   coverWrap: {
-    width: CARD_WIDTH,
     aspectRatio: 2 / 3,
-    borderRadius: 8,
+    borderRadius: 12,
     overflow: "hidden",
   },
   cover: { width: "100%", height: "100%" },
   noCover: { flex: 1, alignItems: "center", justifyContent: "center" },
   noCoverText: { fontSize: 11 },
-  title: { fontSize: 12, fontWeight: "600", lineHeight: 16 },
-  sub: { fontSize: 11 },
+  title: { fontSize: 13, fontWeight: "700", lineHeight: 18 },
+  sub: { fontSize: 12 },
 });

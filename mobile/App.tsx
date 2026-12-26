@@ -1,3 +1,4 @@
+import { AuthContext, useAuthState } from "./src/storage/store";
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -59,12 +60,11 @@ function AppInner() {
       AsyncStorage.getItem(ONBOARD_KEY).then((v) => {
         if (active && !v) setOnboardStep(1);
       }),
-      new Promise((r) => setTimeout(r, 550)),
     ]).finally(() => {
       if (!active) return;
       Animated.timing(fadeAnim, {
         toValue: 0,
-        duration: 220,
+        duration: 150,
         useNativeDriver: true,
       }).start(() => {
         if (active) setBooting(false);
@@ -134,13 +134,14 @@ function AppInner() {
 
   return (
     <>
-      <StatusBar style={mode === "dark" ? "light" : "dark"} />
+      <StatusBar style={readerState || mode === "dark" ? "light" : "dark"} />
       <SafeAreaView
-        style={[styles.root, { backgroundColor: colors.bg }]}
+        style={[styles.root, { backgroundColor: readerState ? "#000" : colors.bg }]}
         edges={["top", "bottom"]}
       >
-        {readerState ? (
+        {readerState && (
           <ReaderScreen
+            key={readerState.chapter.id}
             manga={readerState.manga}
             chapter={readerState.chapter}
             initialChapters={readerState.chapters}
@@ -151,15 +152,19 @@ function AppInner() {
               )
             }
           />
-        ) : selectedManga ? (
-          <MangaDetailScreen
-            manga={selectedManga}
-            onBack={() => setSelectedManga(null)}
-            onOpenReader={(manga, chapter, chapters) =>
-              setReaderState({ manga, chapter, chapters })
-            }
-          />
-        ) : accountOpen ? (
+        )}
+        {selectedManga && (
+          <View style={readerState ? styles.hidden : styles.main}>
+            <MangaDetailScreen
+              manga={selectedManga}
+              onBack={() => setSelectedManga(null)}
+              onOpenReader={(manga, chapter, chapters) =>
+                setReaderState({ manga, chapter, chapters })
+              }
+            />
+          </View>
+        )}
+        {accountOpen && (
           <AccountScreen
             onBack={() => setAccountOpen(false)}
             onOpenDownloads={() => {
@@ -167,102 +172,105 @@ function AppInner() {
               setTab("downloads");
             }}
           />
-        ) : (
-          <View style={styles.main}>
-            <View style={styles.content}>
-              {tab === "library" && (
-                <LibraryScreen
-                  onOpenManga={(m) => setSelectedManga(m)}
-                  onOpenReader={(manga, chapter) =>
-                    setReaderState({ manga, chapter })
-                  }
-                  onGoBrowse={() => setTab("browse")}
-                  onOpenAccount={() => setAccountOpen(true)}
-                  scrollToTopTick={scrollTick.library}
-                />
-              )}
-              {tab === "updates" && (
-                <UpdatesScreen
-                  onOpenReader={(manga, chapter) =>
-                    setReaderState({ manga, chapter })
-                  }
-                  onOpenAccount={() => setAccountOpen(true)}
-                  scrollToTopTick={scrollTick.updates}
-                />
-              )}
-              {tab === "downloads" && (
-                <DownloadsScreen
-                  onOpenSeries={(sourceId, mangaId, title, coverUrl) =>
-                    setSelectedManga({ id: mangaId, sourceId, title, coverUrl })
-                  }
-                  onOpenReader={(manga, chapter) =>
-                    setReaderState({ manga, chapter })
-                  }
-                  onOpenAccount={() => setAccountOpen(true)}
-                  scrollToTopTick={scrollTick.downloads}
-                />
-              )}
-              {tab === "history" && (
-                <HistoryScreen
-                  onOpenReader={(manga, chapter) =>
-                    setReaderState({ manga, chapter })
-                  }
-                  onOpenManga={(m) => setSelectedManga(m)}
-                  onOpenAccount={() => setAccountOpen(true)}
-                  scrollToTopTick={scrollTick.history}
-                />
-              )}
-              {tab === "browse" && (
-                <BrowseScreen
-                  onOpenManga={(m) => setSelectedManga(m)}
-                  onOpenAccount={() => setAccountOpen(true)}
-                  scrollToTopTick={scrollTick.browse}
-                />
-              )}
-            </View>
-
-            <View
-              style={[
-                styles.tabBar,
-                {
-                  backgroundColor: colors.bg,
-                  borderTopColor: colors.border,
-                },
-              ]}
-            >
-              {(
-                [
-                  ["library", "Library", BookMarked],
-                  ["updates", "Updates", Sparkles],
-                  ["downloads", "Downloads", Download],
-                  ["history", "History", Clock],
-                  ["browse", "Browse", Compass],
-                ] as const
-              ).map(([key, label, Icon]) => {
-                const active = tab === key;
-                const color = active ? colors.accent : colors.textSecondary;
-                return (
-                  <TouchableOpacity
-                    key={key}
-                    onPress={() => handleTabPress(key)}
-                    style={styles.tabItem}
-                  >
-                    <Icon size={20} color={color} />
-                    <Text
-                      style={[
-                        styles.tabLabel,
-                        { color },
-                        active && styles.tabLabelActive,
-                      ]}
-                    >
-                      {label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
         )}
+        <View style={readerState || selectedManga || accountOpen ? styles.hidden : styles.main}>
+          <View style={styles.content}>
+            {tab === "library" && (
+              <LibraryScreen
+                onOpenManga={(m) => setSelectedManga(m)}
+                onOpenReader={(manga, chapter) =>
+                  setReaderState({ manga, chapter })
+                }
+                onGoBrowse={() => setTab("browse")}
+                onOpenAccount={() => setAccountOpen(true)}
+                scrollToTopTick={scrollTick.library}
+              />
+            )}
+            {tab === "updates" && (
+              <UpdatesScreen
+                onOpenReader={(manga, chapter) =>
+                  setReaderState({ manga, chapter })
+                }
+                onOpenAccount={() => setAccountOpen(true)}
+                scrollToTopTick={scrollTick.updates}
+              />
+            )}
+            {tab === "downloads" && (
+              <DownloadsScreen
+                onOpenSeries={(sourceId, mangaId, title, coverUrl) =>
+                  setSelectedManga({ id: mangaId, sourceId, title, coverUrl })
+                }
+                onOpenReader={(manga, chapter) =>
+                  setReaderState({ manga, chapter })
+                }
+                onOpenAccount={() => setAccountOpen(true)}
+                scrollToTopTick={scrollTick.downloads}
+              />
+            )}
+            {tab === "history" && (
+              <HistoryScreen
+                onOpenReader={(manga, chapter) =>
+                  setReaderState({ manga, chapter })
+                }
+                onOpenManga={(m) => setSelectedManga(m)}
+                onOpenAccount={() => setAccountOpen(true)}
+                scrollToTopTick={scrollTick.history}
+              />
+            )}
+            {tab === "browse" && (
+              <BrowseScreen
+                onOpenManga={(m) => setSelectedManga(m)}
+                onOpenAccount={() => setAccountOpen(true)}
+                scrollToTopTick={scrollTick.browse}
+              />
+            )}
+          </View>
+
+          <View
+            style={[
+              styles.tabBar,
+              {
+                backgroundColor: colors.surface,
+                borderTopColor: colors.border,
+              },
+            ]}
+          >
+            {(
+              [
+                ["library", "Library", BookMarked],
+                ["updates", "Updates", Sparkles],
+                ["downloads", "Downloads", Download],
+                ["history", "History", Clock],
+                ["browse", "Browse", Compass],
+              ] as const
+            ).map(([key, label, Icon]) => {
+              const active = tab === key;
+              const color = active ? colors.accent : colors.textSecondary;
+              return (
+                <TouchableOpacity
+                  key={key}
+                  onPress={() => handleTabPress(key)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  style={styles.tabItem}
+                >
+                  <View style={[styles.tabIcon, { backgroundColor: active ? colors.accentSoft : "transparent" }]}>
+                    <Icon size={22} strokeWidth={active ? 2.4 : 1.9} color={color} />
+                  </View>
+                  <Text
+                    style={[
+                      styles.tabLabel,
+                      { color },
+                      active && styles.tabLabelActive,
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
       </SafeAreaView>
 
       {/* First Launch 3-Step Onboarding */}
@@ -375,10 +383,13 @@ function AppInner() {
 }
 
 export default function App() {
+  const auth = useAuthState();
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <AppInner />
+        <AuthContext.Provider value={auth}>
+          <AppInner />
+        </AuthContext.Provider>
       </ThemeProvider>
     </SafeAreaProvider>
   );
@@ -386,12 +397,13 @@ export default function App() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  hidden: { display: "none" },
   main: { flex: 1 },
   content: { flex: 1 },
   tabBar: {
     flexDirection: "row",
     borderTopWidth: 1,
-    paddingVertical: 6,
+    paddingVertical: 8,
   },
   tabItem: {
     flex: 1,
@@ -400,6 +412,7 @@ const styles = StyleSheet.create({
     gap: 3,
     minHeight: 48,
   },
+  tabIcon: { overflow: "hidden", width: 54, height: 32, borderRadius: 20, alignItems: "center", justifyContent: "center" },
   tabLabel: { fontSize: 11, fontWeight: "500" },
   tabLabelActive: { fontWeight: "700" },
   onboardWrap: {
@@ -410,13 +423,13 @@ const styles = StyleSheet.create({
   },
   onboardCard: {
     width: "100%",
-    borderRadius: 20,
+    borderRadius: 28,
     borderWidth: 1,
-    padding: 22,
+    padding: 24,
     gap: 12,
   },
   onboardStep: { fontSize: 12, fontWeight: "700" },
-  onboardTitle: { fontSize: 20, fontWeight: "700" },
+  onboardTitle: { letterSpacing: -0.7, fontSize: 26, fontWeight: "700" },
   onboardSub: { fontSize: 14, lineHeight: 20 },
   onboardBtn: {
     height: 48,
@@ -426,7 +439,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   onboardBtnAlt: {
-    height: 46,
+    height: 48,
     borderRadius: 12,
     borderWidth: 1,
     alignItems: "center",

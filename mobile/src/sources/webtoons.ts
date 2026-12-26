@@ -1,3 +1,4 @@
+import { fetchSource } from "./requests";
 import type {
   BrowseResult,
   Chapter,
@@ -20,6 +21,11 @@ function decodeHtml(s: string): string {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
+    .replace(/&rsquo;/g, "’")
+    .replace(/&lsquo;/g, "‘")
+    .replace(/&ldquo;/g, "“")
+    .replace(/&rdquo;/g, "”")
+    .replace(/&nbsp;/g, " ")
     .replace(/&#39;/g, "'")
     .replace(/&#x27;/g, "'")
     .trim();
@@ -41,7 +47,7 @@ export async function browseWebtoons(params: {
     url = `${BASE}/en/ranking/popular`;
   }
 
-  const res = await fetch(url, { headers: { "User-Agent": DESKTOP_UA } });
+  const res = await fetchSource(url, { headers: { "User-Agent": DESKTOP_UA } });
   if (!res.ok) return { items: [], hasNextPage: false, page: params.page };
   const html = await res.text();
 
@@ -87,10 +93,10 @@ export async function browseWebtoons(params: {
 
 export async function getWebtoonsDetails(mangaId: string): Promise<MangaDetails> {
   const [listRes, epRes] = await Promise.all([
-    fetch(`${BASE}/en/a/b/list?title_no=${encodeURIComponent(mangaId)}`, {
+    fetchSource(`${BASE}/en/a/b/list?title_no=${encodeURIComponent(mangaId)}`, {
       headers: { "User-Agent": DESKTOP_UA },
     }),
-    fetch(
+    fetchSource(
       `${MOBILE}/api/v1/webtoon/${encodeURIComponent(mangaId)}/episodes?pageSize=500`,
       { headers: { "User-Agent": MOBILE_UA, Referer: `${MOBILE}/` } }
     ),
@@ -150,7 +156,7 @@ export async function getWebtoonsPages(chapterId: string): Promise<PageItem[]> {
   const url = `${BASE}/en/a/b/c/viewer?title_no=${encodeURIComponent(
     titleNo
   )}&episode_no=${encodeURIComponent(episodeNo)}`;
-  const res = await fetch(url, { headers: { "User-Agent": DESKTOP_UA } });
+  const res = await fetchSource(url, { headers: { "User-Agent": DESKTOP_UA } });
   if (!res.ok) throw new Error(`Webtoons viewer error (${res.status})`);
   const html = await res.text();
   const sec = html.match(/id="_imageList"[\s\S]*?<\/div>/)?.[0] ?? html;

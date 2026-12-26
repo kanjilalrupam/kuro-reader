@@ -1,3 +1,5 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { requestCache } from "./requests";
 import type {
   BrowseResult,
   FormatFilter,
@@ -6,7 +8,7 @@ import type {
   PageItem,
   SourceVariant,
 } from "../types";
-import { enrichWithAniList, fetchAniListById, fetchAniListInfo } from "./anilist";
+import { applyCachedAniList, fetchAniListById, fetchAniListInfo } from "./anilist";
 import { browseAsura, getAsuraChapterUrl, getAsuraDetails, getAsuraPages, parseAsuraDetailsHtml, parseAsuraPagesHtml } from "./asurascans";
 import {
   browseMangaDex,
@@ -85,11 +87,12 @@ export const ACTIVE_SOURCES_LIST: Array<{ id: string; name: string; kind: "Direc
   { id: "group-anonymous", name: "/a/nonymous", kind: "Scanlation" },
 ];
 
-const browseCache = new Map<string, { at: number; data: BrowseResult }>();
-const browseInFlight = new Map<string, Promise<BrowseResult>>();
-const detailsCache = new Map<string, { at: number; data: MangaDetails }>();
-const BROWSE_TTL_MS = 2 * 60 * 1000;
-const DETAILS_TTL_MS = 3 * 60 * 1000;
+const popularKey = "kuro.mobile.popular.v1";
+const browseCache = requestCache<BrowseResult>(24, 120000, r => r.items.length > 0);
+const primaryCache = requestCache<MangaDetails>(40, 180000, d => d.chapters.length > 0);
+const variantCache = requestCache<MangaDetails>(12, 180000, d => d.chapters.length > 0);
+const pageCache = requestCache<PageItem[]>(8, 60000, pages => pages.length > 0);
+
 function normalizeTitle(title: string): string {
   return title
     .toLowerCase()
@@ -100,21 +103,61 @@ function normalizeTitle(title: string): string {
 
 export type StatusFilter = "all" | "ongoing" | "completed" | "hiatus" | "cancelled";
 
-export async function browseUnified(params: {
+type BrowseParams = {
   mode: "popular" | "latest" | "search";
   format: FormatFilter;
   status?: StatusFilter;
   sourceId?: string;
   query?: string;
   page: number;
-}): Promise<BrowseResult> {
+};
+
+type Preview = (items: MangaItem[]) => void;
+const previews = new Map<string, { items: MangaItem[]; listeners: Set<Preview> }>();
+
+export function browseUnified(params: BrowseParams, onPreview?: Preview, refresh = false) {
+  const { mode, format, status = "all", sourceId = "all", query, page } = params;
+  const cacheKey = `${mode}:${format}:${status}:${sourceId}:${page}:${query?.trim().toLowerCase() ?? ""}`;
+  let preview = previews.get(cacheKey);
+  if (!preview) {
+    preview = { items: [], listeners: new Set<Preview>() };
+    previews.set(cacheKey, preview);
+  }
+  const shared = preview;
+  if (onPreview) {
+    shared.listeners.add(onPreview);
+    if (shared.items.length) onPreview(shared.items);
+  }
+  const popular = mode === "popular" && page === 1 && format === "all" &&
+    status === "all" && sourceId === "all" && !query;
+  return browseCache(cacheKey, async () => {
+    // Only the default public feed is retained across app restarts.
+    if (popular && !refresh) {
+      try {
+        const raw = await AsyncStorage.getItem(popularKey);
+        if (raw) {
+          const saved = JSON.parse(raw) as { expires: number; result: BrowseResult };
+          if (saved.expires > Date.now() && saved.result.items.length) return saved.result;
+        }
+      } catch { /* A miss or damaged snapshot should never block the catalog. */ }
+    }
+    const result = await loadBrowse(params, items => {
+      shared.items = items;
+      shared.listeners.forEach(listener => listener(items));
+    });
+    if (popular && result.items.length) {
+      const snapshot = JSON.stringify({ expires: Date.now() + 120000, result });
+      void AsyncStorage.setItem(popularKey, snapshot).catch(() => {});
+    }
+    return result;
+  }, refresh).then(result => ({ ...result, items: applyCachedAniList(result.items) })).finally(() => {
+    if (previews.get(cacheKey) === shared) previews.delete(cacheKey);
+  });
+}
+
+async function loadBrowse(params: BrowseParams, onPreview: Preview) {
   const { mode, format, status = "all", sourceId = "all", query, page } = params;
   const mdStatus = status !== "all" ? status : undefined;
-  const cacheKey = `${mode}:${format}:${status}:${sourceId}:${page}:${query?.trim().toLowerCase() ?? ""}`;
-  const cached = browseCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < BROWSE_TTL_MS) {
-    return cached.data;
-  }
   const tasks: Array<Promise<BrowseResult>> = [];
 
   if (sourceId && sourceId !== "all") {
@@ -219,25 +262,34 @@ export async function browseUnified(params: {
 
   }
 
-  const settled = await Promise.allSettled(tasks);
   const seen = new Set<string>();
   const items: MangaItem[] = [];
-  let hasNextPage = false;
-
   const buckets: MangaItem[][] = [];
-  for (const res of settled) {
-    if (res.status !== "fulfilled") continue;
-    if (res.value.hasNextPage) hasNextPage = true;
-    const filtered = res.value.items.filter((item) => {
-      if (sourceId === "all") {
-        if (format === "manhwa" && !item.isWebtoon) return false;
-        if (format === "manga" && item.isWebtoon) return false;
-      }
-      if (status !== "all" && item.status !== status) return false;
-      return true;
+  let hasNextPage = false;
+  let completed = 0;
+  const append = (item: MangaItem) => {
+    const key = normalizeTitle(item.title) || item.sourceId + ":" + item.id;
+    if (seen.has(key)) return;
+    seen.add(key);
+    items.push(item);
+  };
+  // Keep the visible rows stable as slower providers finish. Other callers
+  // (e.g. exact title matching) still receive the complete search result.
+  await Promise.allSettled(tasks.map(async task => {
+    const result = await task;
+    completed++;
+    if (result.hasNextPage) hasNextPage = true;
+    const filtered = result.items.filter(item => {
+      if (sourceId === "all" && format === "manhwa" && !item.isWebtoon) return false;
+      if (sourceId === "all" && format === "manga" && item.isWebtoon) return false;
+      return status === "all" || item.status === status;
     });
-    if (filtered.length > 0) buckets.push(filtered);
-  }
+    if (!filtered.length) return;
+    buckets.push(filtered);
+    filtered.slice(0, 9).forEach(append);
+    onPreview(applyCachedAniList(items));
+  }));
+  if (!completed) throw new Error("No sources responded. Try again.");
 
   let idx = 0;
   let added = true;
@@ -246,75 +298,66 @@ export async function browseUnified(params: {
     for (const bucket of buckets) {
       if (idx < bucket.length) {
         added = true;
-        const item = bucket[idx];
-        const key = normalizeTitle(item.title) || `${item.sourceId}:${item.id}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          items.push(item);
-        }
+        append(bucket[idx]);
       }
     }
     idx++;
   }
 
-  const enrichedItems = await enrichWithAniList(items, 48);
-  const result = { items: enrichedItems, hasNextPage, page };
-  if (items.length > 0) {
-    browseCache.set(cacheKey, { at: Date.now(), data: result });
-  }
-  return result;
+  return { items, hasNextPage, page };
 }
 
-export async function getMangaDetails(
+type DetailOptions = { refresh?: boolean; alternatives?: boolean; chapterId?: string };
+
+export function getMangaDetails(
   sourceId: string,
   mangaId: string,
-  fallbackTitle?: string
+  fallbackTitle?: string,
+  options: DetailOptions = {}
 ): Promise<MangaDetails> {
-  const key = `${sourceId}:${mangaId}`;
-  const cached = detailsCache.get(key);
-  if (cached && Date.now() - cached.at < DETAILS_TTL_MS) {
-    return cached.data;
-  }
-  let primaryErr: unknown = null;
-  let data: MangaDetails;
-  try {
-    if (sourceId === "anilist") {
-      const ani = await fetchAniListById(Number(mangaId));
-      data = {
-        id: mangaId,
-        sourceId: "anilist",
-        title: ani?.title || fallbackTitle || "AniList Series",
-        coverUrl: ani?.coverUrl || "",
-        description: "Imported from AniList.",
-        webUrl: ani?.siteUrl,
+  const key = sourceId + ":" + mangaId;
+  return primaryCache(key, () => loadPrimary(sourceId, mangaId, fallbackTitle), options.refresh)
+    .then(data => {
+      const needsMatch = options.chapterId && !data.chapters.some(ch => ch.id === options.chapterId);
+      if (data.chapters.length && !options.alternatives && !needsMatch) return data;
+      return variantCache(key, () => findAlternatives(data), options.refresh);
+    }, error => {
+      if (!fallbackTitle) throw error;
+      return variantCache(key, () => findAlternatives({
+        id: mangaId, sourceId, title: fallbackTitle, coverUrl: "",
+        description: "Primary source unavailable. Showing alternative sources.",
         chapters: [],
-      };
-    } else if (sourceId === "weebcentral") data = await getWeebCentralDetails(mangaId);
-    else if (sourceId === "webtoons") data = await getWebtoonsDetails(mangaId);
-    else if (sourceId === "asurascans") data = await getAsuraDetails(mangaId);
-    else if (sourceId === "thunderscans") data = await getThunderDetails(mangaId);
-    else data = await getMangaDexDetails(mangaId, sourceId);
-  } catch (err) {
-    primaryErr = err;
-    if (!fallbackTitle) throw err;
+      }, error), options.refresh);
+    });
+}
+
+const sourceLabel = (id: string) => {
+  if (id === "asurascans") return "Asura Scans";
+  if (id === "thunderscans") return "Thunderscans";
+  if (id === "weebcentral") return "WeebCentral";
+  if (id === "webtoons") return "Webtoons";
+  if (id.startsWith("mangadex")) return "MangaDex";
+  return id;
+};
+
+async function loadPrimary(sourceId: string, mangaId: string, fallbackTitle?: string) {
+  let data: MangaDetails;
+  if (sourceId === "anilist") {
+    const ani = await fetchAniListById(Number(mangaId));
     data = {
       id: mangaId,
-      sourceId,
-      title: fallbackTitle,
-      coverUrl: "",
-      description: "Primary source unavailable; loaded from alternative sources.",
+      sourceId: "anilist",
+      title: ani?.title || fallbackTitle || "AniList Series",
+      coverUrl: ani?.coverUrl || "",
+      description: "Imported from AniList.",
+      webUrl: ani?.siteUrl,
       chapters: [],
     };
-  }
-
-  const sourceLabel = (id: string) => {
-    if (id === "asurascans") return "Asura Scans";
-    if (id === "thunderscans") return "Thunderscans";
-    if (id === "weebcentral") return "WeebCentral";
-    if (id === "webtoons") return "Webtoons";
-    if (id.startsWith("mangadex")) return "MangaDex";
-    return id;
-  };
+  } else if (sourceId === "weebcentral") data = await getWeebCentralDetails(mangaId);
+  else if (sourceId === "webtoons") data = await getWebtoonsDetails(mangaId);
+  else if (sourceId === "asurascans") data = await getAsuraDetails(mangaId);
+  else if (sourceId === "thunderscans") data = await getThunderDetails(mangaId);
+  else data = await getMangaDexDetails(mangaId, sourceId);
 
   const variants: SourceVariant[] = [];
   if (data.chapters.length > 0) {
@@ -326,7 +369,12 @@ export async function getMangaDetails(
     });
   }
 
-  // Always gather matching sources so the user gets complete chapters + multi-source switching
+  return { ...data, sources: variants };
+}
+
+async function findAlternatives(data: MangaDetails, primaryErr?: unknown) {
+  const { sourceId } = data;
+  const variants = [...(data.sources ?? [])];
   try {
     const ani = await fetchAniListInfo(data.title);
     const searchTitles = Array.from(
@@ -340,7 +388,6 @@ export async function getMangaDetails(
     const isMdPrimary = sourceId.startsWith("mangadex");
 
     const searchAndPick = async (
-      srcId: string,
       fn: (q: string) => Promise<BrowseResult>
     ): Promise<MangaItem | null> => {
       for (const q of searchTitles.slice(0, 3)) {
@@ -363,34 +410,31 @@ export async function getMangaDetails(
       return null;
     };
 
-    const matchResults = await Promise.all([
+    const matches = [
       sourceId !== "asurascans"
-        ? searchAndPick("asurascans", (q) => browseAsura({ mode: "search", query: q, page: 1 }))
+        ? searchAndPick((q) => browseAsura({ mode: "search", query: q, page: 1 }))
         : Promise.resolve(null),
       sourceId !== "thunderscans"
-        ? searchAndPick("thunderscans", (q) => browseThunderScans({ mode: "search", query: q, page: 1 }))
+        ? searchAndPick((q) => browseThunderScans({ mode: "search", query: q, page: 1 }))
         : Promise.resolve(null),
       sourceId !== "weebcentral"
-        ? searchAndPick("weebcentral", (q) => browseWeebCentral({ mode: "search", query: q, page: 1 }))
+        ? searchAndPick((q) => browseWeebCentral({ mode: "search", query: q, page: 1 }))
         : Promise.resolve(null),
       sourceId !== "webtoons"
-        ? searchAndPick("webtoons", (q) => browseWebtoons({ mode: "search", query: q, page: 1 }))
+        ? searchAndPick((q) => browseWebtoons({ mode: "search", query: q, page: 1 }))
         : Promise.resolve(null),
       !isMdPrimary
-        ? searchAndPick("mangadex", (q) => browseMangaDex({ sourceId: "mangadex", mode: "search", query: q, page: 1 }))
+        ? searchAndPick((q) => browseMangaDex({ sourceId: "mangadex", mode: "search", query: q, page: 1 }))
         : Promise.resolve(null),
-    ]);
+    ];
 
     await Promise.all(
-      matchResults.map(async (match) => {
+      matches.map(async candidate => {
+        const match = await candidate;
         if (!match) return;
         try {
-          let altDetails: MangaDetails | null = null;
-          if (match.sourceId === "asurascans") altDetails = await getAsuraDetails(match.id);
-          else if (match.sourceId === "thunderscans") altDetails = await getThunderDetails(match.id);
-          else if (match.sourceId === "weebcentral") altDetails = await getWeebCentralDetails(match.id);
-          else if (match.sourceId === "webtoons") altDetails = await getWebtoonsDetails(match.id);
-          else if (match.sourceId === "mangadex") altDetails = await getMangaDexDetails(match.id, "mangadex");
+          const altDetails = await primaryCache(match.sourceId + ":" + match.id,
+            () => loadPrimary(match.sourceId, match.id));
           if (altDetails && altDetails.chapters.length > 0) {
             variants.push({
               sourceId: match.sourceId,
@@ -422,11 +466,14 @@ export async function getMangaDetails(
     throw primaryErr;
   }
 
-  detailsCache.set(key, { at: Date.now(), data });
   return data;
 }
 
-export async function getChapterPages(
+export function getChapterPages(sourceId: string, chapterId: string, refresh = false) {
+  return pageCache(sourceId + ":" + chapterId, () => loadChapterPages(sourceId, chapterId), refresh);
+}
+
+async function loadChapterPages(
   sourceId: string,
   chapterId: string
 ): Promise<PageItem[]> {
@@ -438,6 +485,15 @@ export async function getChapterPages(
 }
 export function isCloudflareSource(sourceId: string): boolean {
   return sourceId === "asurascans" || sourceId === "thunderscans" || sourceId === "weebcentral";
+}
+
+// History only stores the source and series ID, even for entries outside the shelf.
+export function getSeriesWebUrl(sourceId: string, mangaId: string): string | undefined {
+  const id = encodeURIComponent(mangaId);
+  if (sourceId === "asurascans") return `https://asurascans.com/comics/${id}`;
+  if (sourceId === "thunderscans") return `https://en-thunderscans.com/comics/${id}/`;
+  if (sourceId === "weebcentral") return `https://weebcentral.com/series/${id}`;
+  return undefined;
 }
 
 export function getChapterWebUrl(sourceId: string, chapterId: string): string | null {
