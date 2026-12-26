@@ -22,11 +22,13 @@ import {
   Check,
   ChevronRight,
   Download,
+  Globe,
   MoreHorizontal,
   Share2,
   Tv,
   X,
 } from "lucide-react-native";
+import { WebView } from "react-native-webview";
 import { fetchAniListInfo, type AniListMangaInfo } from "../sources/anilist";
 import { getChapterPages, getMangaDetails } from "../sources/unified";
 import {
@@ -88,13 +90,14 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
   const [jumpQuery, setJumpQuery] = useState("");
   const [longPressCh, setLongPressCh] = useState<Chapter | null>(null);
   const [downloadingChId, setDownloadingChId] = useState<string | null>(null);
+  const [webViewOpen, setWebViewOpen] = useState(false);
 
   const load = async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError(null);
     try {
-      const d = await getMangaDetails(manga.sourceId, manga.id);
+      const d = await getMangaDetails(manga.sourceId, manga.id, manga.title);
       setDetails(d);
       if (d.sources && d.sources.length > 0) {
         setSelectedSourceId((prev) =>
@@ -260,14 +263,27 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
           <Text style={{ color: "#f87171", fontSize: 14, textAlign: "center" }}>
             {error ?? "Not found"}
           </Text>
-          <TouchableOpacity
-            onPress={() => void load()}
-            style={[styles.retryBtn, { backgroundColor: colors.accent }]}
-          >
-            <Text style={{ color: colors.textOnAccent, fontWeight: "700" }}>
-              Retry
-            </Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <TouchableOpacity
+              onPress={() => void load()}
+              style={[styles.retryBtn, { backgroundColor: colors.accent }]}
+            >
+              <Text style={{ color: colors.textOnAccent, fontWeight: "700" }}>
+                Retry
+              </Text>
+            </TouchableOpacity>
+            {manga.webUrl && (
+              <TouchableOpacity
+                onPress={() => setWebViewOpen(true)}
+                style={[styles.retryBtn, { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, flexDirection: "row", alignItems: "center", gap: 6 }]}
+              >
+                <Globe size={15} color={colors.text} />
+                <Text style={{ color: colors.text, fontWeight: "600" }}>
+                  Open in WebView
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
       ) : (
         <>
@@ -882,6 +898,19 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
             </TouchableOpacity>
           </TouchableOpacity>
         </TouchableOpacity>
+      </Modal>
+      <Modal visible={webViewOpen} animationType="slide" onRequestClose={() => setWebViewOpen(false)}>
+        <View style={{ flex: 1, backgroundColor: colors.bg }}>
+          <View style={[styles.topBar, { borderBottomWidth: 1, borderBottomColor: colors.border }]}>
+            <Text style={{ color: colors.text, fontWeight: "700", flex: 1 }}>
+              Verify &amp; Close when loaded
+            </Text>
+            <TouchableOpacity onPress={() => { setWebViewOpen(false); void load(); }}>
+              <X size={20} color={colors.text} />
+            </TouchableOpacity>
+          </View>
+          {manga.webUrl && <WebView source={{ uri: manga.webUrl }} style={{ flex: 1 }} />}
+        </View>
       </Modal>
     </View>
   );

@@ -225,30 +225,45 @@ export async function browseUnified(params: {
 
 export async function getMangaDetails(
   sourceId: string,
-  mangaId: string
+  mangaId: string,
+  fallbackTitle?: string
 ): Promise<MangaDetails> {
   const key = `${sourceId}:${mangaId}`;
   const cached = detailsCache.get(key);
   if (cached && Date.now() - cached.at < DETAILS_TTL_MS) {
     return cached.data;
   }
+  let primaryErr: unknown = null;
   let data: MangaDetails;
-  if (sourceId === "anilist") {
-    const ani = await fetchAniListById(Number(mangaId));
+  try {
+    if (sourceId === "anilist") {
+      const ani = await fetchAniListById(Number(mangaId));
+      data = {
+        id: mangaId,
+        sourceId: "anilist",
+        title: ani?.title || fallbackTitle || "AniList Series",
+        coverUrl: ani?.coverUrl || "",
+        description: "Imported from AniList.",
+        webUrl: ani?.siteUrl,
+        chapters: [],
+      };
+    } else if (sourceId === "weebcentral") data = await getWeebCentralDetails(mangaId);
+    else if (sourceId === "webtoons") data = await getWebtoonsDetails(mangaId);
+    else if (sourceId === "asurascans") data = await getAsuraDetails(mangaId);
+    else if (sourceId === "thunderscans") data = await getThunderDetails(mangaId);
+    else data = await getMangaDexDetails(mangaId, sourceId);
+  } catch (err) {
+    primaryErr = err;
+    if (!fallbackTitle) throw err;
     data = {
       id: mangaId,
-      sourceId: "anilist",
-      title: ani?.title || "AniList Series",
-      coverUrl: ani?.coverUrl || "",
-      description: "Imported from AniList.",
-      webUrl: ani?.siteUrl,
+      sourceId,
+      title: fallbackTitle,
+      coverUrl: "",
+      description: "Primary source unavailable; loaded from alternative sources.",
       chapters: [],
     };
-  } else if (sourceId === "weebcentral") data = await getWeebCentralDetails(mangaId);
-  else if (sourceId === "webtoons") data = await getWebtoonsDetails(mangaId);
-  else if (sourceId === "asurascans") data = await getAsuraDetails(mangaId);
-  else if (sourceId === "thunderscans") data = await getThunderDetails(mangaId);
-  else data = await getMangaDexDetails(mangaId, sourceId);
+  }
 
   const sourceLabel = (id: string) => {
     if (id === "asurascans") return "Asura Scans";
@@ -361,6 +376,8 @@ export async function getMangaDetails(
       chapters: variants[0].chapters,
       sources: variants,
     };
+  } else if (primaryErr) {
+    throw primaryErr;
   }
 
   detailsCache.set(key, { at: Date.now(), data });
