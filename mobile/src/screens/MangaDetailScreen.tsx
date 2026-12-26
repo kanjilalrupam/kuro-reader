@@ -97,6 +97,20 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
   const bgWebViewRef = useRef<WebView<{}> | null>(null);
   const bgTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const applyWebViewDetails = (parsed: MangaDetails) => {
+    const merged: MangaDetails = {
+      ...parsed,
+      title: manga.title || parsed.title,
+      coverUrl: manga.coverUrl || parsed.coverUrl,
+      coverHeaders: manga.coverUrl ? manga.coverHeaders : parsed.coverHeaders,
+    };
+    webViewParsedRef.current = merged;
+    setDetails(merged);
+    setError(null);
+    setLoading(false);
+    setRefreshing(false);
+  };
+
   const load = async (isRefresh = false) => {
     if (bgTimeoutRef.current) {
       clearTimeout(bgTimeoutRef.current);
@@ -971,11 +985,7 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
                       clearTimeout(bgTimeoutRef.current);
                       bgTimeoutRef.current = null;
                     }
-                    webViewParsedRef.current = parsed;
-                    setDetails(parsed);
-                    setError(null);
-                    setLoading(false);
-                    setRefreshing(false);
+                    applyWebViewDetails(parsed);
                     setBgWebViewActive(false);
                   }
                 }
@@ -1054,10 +1064,7 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
                   if (msg?.type === "cf_html" && typeof msg.html === "string" && isCloudflareSource(manga.sourceId)) {
                     const parsed = parseSourceDetailsHtml(manga.sourceId, manga.id, msg.html);
                     if (parsed && parsed.chapters.length > 0) {
-                      webViewParsedRef.current = parsed;
-                      setDetails(parsed);
-                      setError(null);
-                      setLoading(false);
+                      applyWebViewDetails(parsed);
                       setWebViewOpen(false);
                     }
                   }

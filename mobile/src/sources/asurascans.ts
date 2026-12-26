@@ -125,7 +125,7 @@ export function parseAsuraDetailsHtml(slug: string, html: string): MangaDetails 
     id: slug,
     sourceId: "asurascans",
     title: ogTitle
-      ? decodeHtml(ogTitle[1]).replace(/\s*-\s*Asura Scans.*$/i, "")
+      ? decodeHtml(ogTitle[1]).replace(/\s*[-|]\s*Asura Scans.*$/i, "")
       : slug,
     coverUrl: ogImg ? ogImg[1] : "",
     coverHeaders: { Referer: `${BASE}/`, "User-Agent": UA },
