@@ -12,7 +12,7 @@ import {
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { BookMarked, Clock, Compass, Sparkles } from "lucide-react-native";
+import { BookMarked, Clock, Compass, Download, Sparkles } from "lucide-react-native";
 import { supabase } from "./src/lib/supabase";
 import { AccountScreen } from "./src/screens/AccountScreen";
 import { BrowseScreen } from "./src/screens/BrowseScreen";
@@ -26,7 +26,7 @@ import { getAniListOAuthUrl, hydrateAniListCache } from "./src/sources/anilist";
 import { ThemeProvider, useTheme } from "./src/theme";
 import type { Chapter, MangaItem } from "./src/types";
 
-type Tab = "library" | "updates" | "history" | "browse";
+type Tab = "library" | "updates" | "downloads" | "history" | "browse";
 const ONBOARD_KEY = "kuro.mobile.onboarded.v3";
 
 function AppInner() {
@@ -35,6 +35,7 @@ function AppInner() {
   const [scrollTick, setScrollTick] = useState<Record<Tab, number>>({
     library: 0,
     updates: 0,
+    downloads: 0,
     history: 0,
     browse: 0,
   });
@@ -46,7 +47,6 @@ function AppInner() {
     chapters?: Chapter[];
   } | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [downloadsOpen, setDownloadsOpen] = useState(false);
 
   const [onboardStep, setOnboardStep] = useState<number | null>(null);
   const [booting, setBooting] = useState(true);
@@ -109,10 +109,6 @@ function AppInner() {
         setSelectedManga(null);
         return true;
       }
-      if (downloadsOpen) {
-        setDownloadsOpen(false);
-        return true;
-      }
       if (accountOpen) {
         setAccountOpen(false);
         return true;
@@ -120,7 +116,7 @@ function AppInner() {
       return false;
     });
     return () => sub.remove();
-  }, [readerState, selectedManga, downloadsOpen, accountOpen]);
+  }, [readerState, selectedManga, accountOpen]);
 
   function handleTabPress(next: Tab) {
     if (tab === next) {
@@ -163,18 +159,13 @@ function AppInner() {
               setReaderState({ manga, chapter, chapters })
             }
           />
-        ) : downloadsOpen ? (
-          <DownloadsScreen
-            onBack={() => setDownloadsOpen(false)}
-            onOpenSeries={(sourceId, mangaId, title, coverUrl) => {
-              setDownloadsOpen(false);
-              setSelectedManga({ id: mangaId, sourceId, title, coverUrl });
-            }}
-          />
         ) : accountOpen ? (
           <AccountScreen
             onBack={() => setAccountOpen(false)}
-            onOpenDownloads={() => setDownloadsOpen(true)}
+            onOpenDownloads={() => {
+              setAccountOpen(false);
+              setTab("downloads");
+            }}
           />
         ) : (
           <View style={styles.main}>
@@ -197,6 +188,18 @@ function AppInner() {
                   }
                   onOpenAccount={() => setAccountOpen(true)}
                   scrollToTopTick={scrollTick.updates}
+                />
+              )}
+              {tab === "downloads" && (
+                <DownloadsScreen
+                  onOpenSeries={(sourceId, mangaId, title, coverUrl) =>
+                    setSelectedManga({ id: mangaId, sourceId, title, coverUrl })
+                  }
+                  onOpenReader={(manga, chapter) =>
+                    setReaderState({ manga, chapter })
+                  }
+                  onOpenAccount={() => setAccountOpen(true)}
+                  scrollToTopTick={scrollTick.downloads}
                 />
               )}
               {tab === "history" && (
@@ -231,6 +234,7 @@ function AppInner() {
                 [
                   ["library", "Library", BookMarked],
                   ["updates", "Updates", Sparkles],
+                  ["downloads", "Downloads", Download],
                   ["history", "History", Clock],
                   ["browse", "Browse", Compass],
                 ] as const
