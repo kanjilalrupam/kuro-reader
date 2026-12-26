@@ -81,7 +81,28 @@ export interface HistoryEntry {
   updatedAt: number;
 }
 
+export type FitMode = "width" | "height" | "original";
+
 export interface ReaderSettings {
   readingMode: ReadingMode;
   showPageNumber: boolean;
+  fitMode?: FitMode;
+  oledBlack?: boolean;
+  keepScreenOn?: boolean;
+  volumeKeys?: boolean;
+  lockOrientation?: boolean;
+  perSeriesMode?: Record<string, ReadingMode>;
+}
+
+export interface DownloadedChapter {
+  key: string;
+  sourceId: string;
+  mangaId: string;
+  mangaTitle: string;
+  coverUrl: string;
+  chapterId: string;
+  chapterTitle: string;
+  pages: PageItem[];
+  sizeBytes: number;
+  downloadedAt: number;
 }

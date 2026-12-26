@@ -6,6 +6,7 @@ import { fetchAniListInfo, fetchAniListUserMangaList, updateAniListProgress } fr
 import { fetchAniListCoversByIds, parseTrackingCsv } from "../sources/csv-import";
 import { supabase } from "../lib/supabase";
 import type {
+  DownloadedChapter,
   HistoryEntry,
   LibraryCategory,
   LibraryEntry,
@@ -413,7 +414,16 @@ export function useHistory() {
     }
   }, []);
 
-  return { items, loaded, recordProgress, clearHistory };
+  const removeHistoryItem = useCallback(async (id: string) => {
+    const raw = await AsyncStorage.getItem(KEYS.history);
+    const cur: HistoryEntry[] = raw ? (JSON.parse(raw) as HistoryEntry[]) : [];
+    const next = cur.filter((h) => h.id !== id);
+    await AsyncStorage.setItem(KEYS.history, JSON.stringify(next));
+    setItems(next);
+    notify();
+  }, []);
+
+  return { items, loaded, recordProgress, removeHistoryItem, clearHistory };
 }
 
 export function useReaderSettings() {
@@ -716,4 +726,116 @@ export async function importCsvTrackingData(
   await AsyncStorage.setItem(KEYS.history, JSON.stringify(histList.slice(0, 120)));
   notify();
   return { imported: rows.length, aniListSynced };
+}
+const DOWNLOADS_KEY = "kuro.mobile.downloads.v1";
+const DL_PREFS_KEY = "kuro.mobile.dlprefs.v1";
+const HISTORY_PAUSED_KEY = "kuro.mobile.historyPaused.v1";
+
+export function useHistoryPaused() {
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    AsyncStorage.getItem(HISTORY_PAUSED_KEY)
+      .then((v) => setPaused(v === "1"))
+      .catch(() => {});
+  }, []);
+
+  const togglePaused = useCallback(async () => {
+    setPaused((prev) => {
+      const next = !prev;
+      void AsyncStorage.setItem(HISTORY_PAUSED_KEY, next ? "1" : "0");
+      return next;
+    });
+  }, []);
+
+  return { paused, togglePaused };
+}
+
+export interface DownloadQueueItem {
+  key: string;
+  mangaTitle: string;
+  chapterTitle: string;
+  progress: number;
+  status: "downloading" | "paused" | "failed";
+}
+
+export function useDownloads() {
+  const [downloads, setDownloads] = useState<Record<string, DownloadedChapter>>({});
+  const [queue, setQueue] = useState<DownloadQueueItem[]>([]);
+  const [wifiOnly, setWifiOnly] = useState(true);
+  const [deleteAfterRead, setDeleteAfterRead] = useState(false);
+
+  const reload = useCallback(async () => {
+    try {
+      const raw = await AsyncStorage.getItem(DOWNLOADS_KEY);
+      setDownloads(raw ? (JSON.parse(raw) as Record<string, DownloadedChapter>) : {});
+      const pRaw = await AsyncStorage.getItem(DL_PREFS_KEY);
+      if (pRaw) {
+        const p = JSON.parse(pRaw) as { wifiOnly?: boolean; deleteAfterRead?: boolean };
+        if (typeof p.wifiOnly === "boolean") setWifiOnly(p.wifiOnly);
+        if (typeof p.deleteAfterRead === "boolean") setDeleteAfterRead(p.deleteAfterRead);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+    const onUpdate = () => void reload();
+    listeners.add(onUpdate);
+    return () => {
+      listeners.delete(onUpdate);
+    };
+  }, [reload]);
+
+  const savePrefs = useCallback(async (patch: { wifiOnly?: boolean; deleteAfterRead?: boolean }) => {
+    const nextWifi = patch.wifiOnly ?? wifiOnly;
+    const nextDel = patch.deleteAfterRead ?? deleteAfterRead;
+    setWifiOnly(nextWifi);
+    setDeleteAfterRead(nextDel);
+    await AsyncStorage.setItem(DL_PREFS_KEY, JSON.stringify({ wifiOnly: nextWifi, deleteAfterRead: nextDel }));
+  }, [wifiOnly, deleteAfterRead]);
+
+  const saveDownloadedChapter = useCallback(async (entry: DownloadedChapter) => {
+    const raw = await AsyncStorage.getItem(DOWNLOADS_KEY);
+    const cur: Record<string, DownloadedChapter> = raw ? (JSON.parse(raw) as Record<string, DownloadedChapter>) : {};
+    cur[entry.key] = entry;
+    await AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(cur));
+    setDownloads(cur);
+    notify();
+  }, []);
+
+  const removeDownloadedChapter = useCallback(async (key: string) => {
+    const raw = await AsyncStorage.getItem(DOWNLOADS_KEY);
+    const cur: Record<string, DownloadedChapter> = raw ? (JSON.parse(raw) as Record<string, DownloadedChapter>) : {};
+    delete cur[key];
+    await AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(cur));
+    setDownloads(cur);
+    notify();
+  }, []);
+
+  const removeDownloadedSeries = useCallback(async (sourceId: string, mangaId: string) => {
+    const raw = await AsyncStorage.getItem(DOWNLOADS_KEY);
+    const cur: Record<string, DownloadedChapter> = raw ? (JSON.parse(raw) as Record<string, DownloadedChapter>) : {};
+    for (const k of Object.keys(cur)) {
+      if (cur[k].sourceId === sourceId && cur[k].mangaId === mangaId) delete cur[k];
+    }
+    await AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(cur));
+    setDownloads(cur);
+    notify();
+  }, []);
+
+  return {
+    downloads,
+    list: Object.values(downloads),
+    queue,
+    setQueue,
+    wifiOnly,
+    deleteAfterRead,
+    savePrefs,
+    saveDownloadedChapter,
+    removeDownloadedChapter,
+    removeDownloadedSeries,
+  };
 }

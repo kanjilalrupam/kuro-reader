@@ -1,6 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { useColorScheme } from "react-native";
 
+export type AppearancePref = "system" | "dark" | "light";
 export type ThemeMode = "dark" | "light";
 
 export interface ThemeColors {
@@ -12,73 +14,90 @@ export interface ThemeColors {
   textSecondary: string;
   textMuted: string;
   accent: string;
+  textOnAccent: string;
   accentSoft: string;
 }
 
 const DARK_COLORS: ThemeColors = {
-  bg: "#09090b",
-  surface: "#18181b",
-  surfaceAlt: "#27272a",
-  border: "#27272a",
-  text: "#ffffff",
-  textSecondary: "#d4d4d8",
-  textMuted: "#71717a",
-  accent: "#4f46e5",
-  accentSoft: "#818cf8",
+  bg: "#121214",
+  surface: "#1C1C20",
+  surfaceAlt: "#26262C",
+  border: "#2C2C33",
+  text: "#ECECEE",
+  textSecondary: "#A8A8B3",
+  textMuted: "#747480",
+  accent: "#FF8A65",
+  textOnAccent: "#1A0A05",
+  accentSoft: "rgba(255,138,101,0.15)",
 };
 
 const LIGHT_COLORS: ThemeColors = {
-  bg: "#f8fafc",
-  surface: "#ffffff",
-  surfaceAlt: "#e2e8f0",
-  border: "#e2e8f0",
-  text: "#0f172a",
-  textSecondary: "#334155",
-  textMuted: "#64748b",
-  accent: "#4f46e5",
-  accentSoft: "#4f46e5",
+  bg: "#FBF9F7",
+  surface: "#FFFFFF",
+  surfaceAlt: "#F2EFEA",
+  border: "#E6E1DC",
+  text: "#1B1B1F",
+  textSecondary: "#5C5C66",
+  textMuted: "#84848F",
+  accent: "#B23C17",
+  textOnAccent: "#FFFFFF",
+  accentSoft: "rgba(178,60,23,0.12)",
 };
 
-const THEME_KEY = "kuro.mobile.theme.v1";
+const THEME_KEY = "kuro.mobile.appearance.v3";
 
 interface ThemeContextValue {
+  preference: AppearancePref;
   mode: ThemeMode;
   colors: ThemeColors;
+  setPreference: (pref: AppearancePref) => void;
   toggleTheme: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
+  preference: "system",
   mode: "dark",
   colors: DARK_COLORS,
+  setPreference: () => {},
   toggleTheme: () => {},
 });
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [mode, setMode] = useState<ThemeMode>("dark");
+  const systemScheme = useColorScheme();
+  const [preference, setPreferenceState] = useState<AppearancePref>("system");
 
   useEffect(() => {
     AsyncStorage.getItem(THEME_KEY)
       .then((val) => {
-        if (val === "light" || val === "dark") setMode(val);
+        if (val === "light" || val === "dark" || val === "system") {
+          setPreferenceState(val);
+        }
       })
       .catch(() => {});
   }, []);
 
-  const toggleTheme = useCallback(() => {
-    setMode((prev) => {
-      const next: ThemeMode = prev === "dark" ? "light" : "dark";
-      void AsyncStorage.setItem(THEME_KEY, next);
-      return next;
-    });
+  const setPreference = useCallback((pref: AppearancePref) => {
+    setPreferenceState(pref);
+    void AsyncStorage.setItem(THEME_KEY, pref);
   }, []);
+
+  const mode: ThemeMode =
+    preference === "system"
+      ? systemScheme === "light"
+        ? "light"
+        : "dark"
+      : preference;
+
+  const toggleTheme = useCallback(() => {
+    const next: AppearancePref = mode === "dark" ? "light" : "dark";
+    setPreference(next);
+  }, [mode, setPreference]);
+
+  const colors = mode === "dark" ? DARK_COLORS : LIGHT_COLORS;
 
   return (
     <ThemeContext.Provider
-      value={{
-        mode,
-        colors: mode === "dark" ? DARK_COLORS : LIGHT_COLORS,
-        toggleTheme,
-      }}
+      value={{ preference, mode, colors, setPreference, toggleTheme }}
     >
       {children}
     </ThemeContext.Provider>

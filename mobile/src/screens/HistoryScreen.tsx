@@ -1,14 +1,15 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
-  FlatList,
   Image,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
-import { Clock, Play, Search, Trash2 } from "lucide-react-native";
+import { Pause, Play, Search, Trash2, X } from "lucide-react-native";
+import { TopBarAvatar } from "../components/TopBarAvatar";
 import {
   applyCachedAniList,
   enrichWithAniList,
@@ -16,39 +17,59 @@ import {
   hydrateAniListCache,
   type AniListListEntry,
 } from "../sources/anilist";
-
-let cachedAniHistory: AniListListEntry[] = [];
 import { browseUnified } from "../sources/unified";
-import { useAniListAuth, useHistory } from "../storage/store";
+import { useAniListAuth, useHistory, useHistoryPaused } from "../storage/store";
 import { useTheme } from "../theme";
 import type { Chapter, HistoryEntry, MangaItem } from "../types";
 
 interface Props {
   onOpenReader: (manga: MangaItem, chapter: Chapter) => void;
   onOpenManga?: (manga: MangaItem) => void;
+  onOpenAccount: () => void;
+  scrollToTopTick?: number;
 }
 
 type MergedHistoryItem =
-  | { kind: "local"; entry: HistoryEntry; aniList?: AniListListEntry }
-  | { kind: "anilist"; aniList: AniListListEntry };
+  | { kind: "local"; entry: HistoryEntry; updatedAt: number; aniList?: AniListListEntry }
+  | { kind: "anilist"; aniList: AniListListEntry; updatedAt: number };
+
+let cachedAniHistory: AniListListEntry[] = [];
 
 function normTitle(t: string): string {
   return t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-export function HistoryScreen({ onOpenReader, onOpenManga }: Props) {
-  const { items, clearHistory } = useHistory();
+export function HistoryScreen({
+  onOpenReader,
+  onOpenManga,
+  onOpenAccount,
+  scrollToTopTick,
+}: Props) {
+  const { items, recordProgress, removeHistoryItem } = useHistory();
+  const { paused, togglePaused } = useHistoryPaused();
   const { aniListSession } = useAniListAuth();
   const { colors } = useTheme();
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [undoItem, setUndoItem] = useState<HistoryEntry | null>(null);
   const [enrichedLocal, setEnrichedLocal] = useState(() =>
     items.map((h) => {
       if (h.sourceId === "anilist") return h;
-      const m = applyCachedAniList([{ title: h.mangaTitle, coverUrl: h.coverUrl, coverHeaders: h.coverHeaders }])[0];
+      const m = applyCachedAniList([
+        { title: h.mangaTitle, coverUrl: h.coverUrl, coverHeaders: h.coverHeaders },
+      ])[0];
       return { ...h, mangaTitle: m.title, coverUrl: m.coverUrl, coverHeaders: m.coverHeaders };
     })
   );
   const [aniListItems, setAniListItems] = useState<AniListListEntry[]>(cachedAniHistory);
-  const [openingTitle, setOpeningTitle] = useState<string | null>(null);
+  const scrollRef = useRef<React.ElementRef<typeof ScrollView> | null>(null);
+
+  useEffect(() => {
+    if (scrollToTopTick) {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    }
+  }, [scrollToTopTick]);
 
   useEffect(() => {
     let active = true;
@@ -57,30 +78,33 @@ export function HistoryScreen({ onOpenReader, onOpenManga }: Props) {
       setEnrichedLocal(
         items.map((h) => {
           if (h.sourceId === "anilist") return h;
-          const m = applyCachedAniList([{ title: h.mangaTitle, coverUrl: h.coverUrl, coverHeaders: h.coverHeaders }])[0];
+          const m = applyCachedAniList([
+            { title: h.mangaTitle, coverUrl: h.coverUrl, coverHeaders: h.coverHeaders },
+          ])[0];
           return { ...h, mangaTitle: m.title, coverUrl: m.coverUrl, coverHeaders: m.coverHeaders };
         })
       );
       const need = items.filter((h) => h.sourceId !== "anilist");
       if (need.length === 0) return;
       void enrichWithAniList(
-      items.map((h) => ({
-        title: h.mangaTitle,
-        coverUrl: h.coverUrl,
-        coverHeaders: h.coverHeaders,
-      })),
-      48
-    ).then((res) => {
-      if (!active) return;
-      setEnrichedLocal(
-        items.map((h, i) => ({
-          ...h,
-          mangaTitle: res[i]?.title || h.mangaTitle,
-          coverUrl: res[i]?.coverUrl || h.coverUrl,
-          coverHeaders: res[i]?.coverUrl ? undefined : h.coverHeaders,
-        }))
-      );
-    });
+        need.map((h) => ({ title: h.mangaTitle, coverUrl: h.coverUrl, coverHeaders: h.coverHeaders })),
+        48
+      ).then((res) => {
+        if (!active) return;
+        const mapByTitle = new Map(res.map((r, idx) => [need[idx].id, r]));
+        setEnrichedLocal(
+          items.map((h) => {
+            const r = mapByTitle.get(h.id);
+            if (!r) return h;
+            return {
+              ...h,
+              mangaTitle: r.title || h.mangaTitle,
+              coverUrl: r.coverUrl || h.coverUrl,
+              coverHeaders: r.coverUrl ? undefined : h.coverHeaders,
+            };
+          })
+        );
+      });
     });
     return () => {
       active = false;
@@ -104,296 +128,371 @@ export function HistoryScreen({ onOpenReader, onOpenManga }: Props) {
     };
   }, [aniListSession?.token]);
 
-  const merged = useMemo<MergedHistoryItem[]>(() => {
+  const sections = useMemo(() => {
     const aniByTitle = new Map<string, AniListListEntry>();
-    for (const a of aniListItems) {
-      aniByTitle.set(normTitle(a.title), a);
-    }
+    for (const a of aniListItems) aniByTitle.set(normTitle(a.title), a);
 
-    const usedAni = new Set<number>();
-    const out: MergedHistoryItem[] = enrichedLocal.map((entry) => {
-      const match = aniByTitle.get(normTitle(entry.mangaTitle));
-      if (match) usedAni.add(match.mediaId);
-      return { kind: "local", entry, aniList: match };
-    });
+    const usedSeries = new Set<string>();
+    const all: MergedHistoryItem[] = [];
 
-    for (const a of aniListItems) {
-      if (usedAni.has(a.mediaId)) continue;
-      out.push({ kind: "anilist", aniList: a });
-    }
-
-    return out;
-  }, [enrichedLocal, aniListItems]);
-
-  async function handleOpenAniListEntry(entry: AniListListEntry) {
-    if (!onOpenManga) return;
-    setOpeningTitle(entry.title);
-    try {
-      const res = await browseUnified({
-        mode: "search",
-        format: "all",
-        query: entry.title,
-        page: 1,
+    for (const entry of enrichedLocal) {
+      const nt = normTitle(entry.mangaTitle);
+      if (usedSeries.has(nt)) continue; // One row per series
+      usedSeries.add(nt);
+      const match = aniByTitle.get(nt);
+      all.push({
+        kind: "local",
+        entry,
+        updatedAt: entry.updatedAt,
+        aniList: match,
       });
-      const nTarget = normTitle(entry.title);
-      const match =
-        res.items.find((it) => normTitle(it.title) === nTarget) ?? res.items[0];
-      if (match) {
-        onOpenManga({
-          ...match,
-          title: entry.title,
-          coverUrl: entry.coverUrl || match.coverUrl,
-        });
-      }
-    } finally {
-      setOpeningTitle(null);
+    }
+
+    for (const a of aniListItems) {
+      const nt = normTitle(a.title);
+      if (usedSeries.has(nt)) continue;
+      usedSeries.add(nt);
+      all.push({ kind: "anilist", aniList: a, updatedAt: a.updatedAt });
+    }
+
+    const filtered = query.trim()
+      ? all.filter((m) => {
+          const t = m.kind === "local" ? m.entry.mangaTitle : m.aniList.title;
+          return t.toLowerCase().includes(query.trim().toLowerCase());
+        })
+      : all;
+
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfYesterday = startOfToday - 86400000;
+
+    const groups: Array<{ label: string; items: MergedHistoryItem[] }> = [
+      { label: "Today", items: [] },
+      { label: "Yesterday", items: [] },
+      { label: "Earlier", items: [] },
+    ];
+
+    for (const item of filtered) {
+      if (item.updatedAt >= startOfToday) groups[0].items.push(item);
+      else if (item.updatedAt >= startOfYesterday) groups[1].items.push(item);
+      else groups[2].items.push(item);
+    }
+
+    return groups.filter((g) => g.items.length > 0);
+  }, [enrichedLocal, aniListItems, query]);
+
+  async function handleOpenAniList(a: AniListListEntry) {
+    if (!onOpenManga) return;
+    const res = await browseUnified({
+      mode: "search",
+      format: "all",
+      query: a.title,
+      page: 1,
+    });
+    const nt = normTitle(a.title);
+    const match = res.items.find((it) => normTitle(it.title) === nt) ?? res.items[0];
+    if (match) {
+      onOpenManga({ ...match, title: a.title, coverUrl: a.coverUrl || match.coverUrl });
     }
   }
 
   return (
     <View style={[styles.container, { backgroundColor: colors.bg }]}>
-      <View style={styles.header}>
-        <View style={styles.titleRow}>
-          <Clock size={22} color="#818cf8" />
+      <ScrollView ref={scrollRef} contentContainerStyle={styles.scroll}>
+        <View style={styles.topBar}>
           <Text style={[styles.title, { color: colors.text }]}>History</Text>
-          {aniListItems.length > 0 && (
-            <View style={styles.aniSyncPill}>
-              <Text style={styles.aniSyncText}>AniList Synced</Text>
-            </View>
-          )}
+          <View style={styles.topActions}>
+            <TouchableOpacity
+              onPress={() => void togglePaused()}
+              style={[
+                styles.iconBtn,
+                {
+                  backgroundColor: paused ? colors.accentSoft : colors.surface,
+                  borderColor: paused ? colors.accent : colors.border,
+                },
+              ]}
+              accessibilityLabel="Pause history"
+            >
+              {paused ? (
+                <Play size={16} color={colors.accent} />
+              ) : (
+                <Pause size={16} color={colors.text} />
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => {
+                setSearchOpen((v) => !v);
+                if (searchOpen) setQuery("");
+              }}
+              style={[
+                styles.iconBtn,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              {searchOpen ? (
+                <X size={18} color={colors.text} />
+              ) : (
+                <Search size={18} color={colors.text} />
+              )}
+            </TouchableOpacity>
+            <TopBarAvatar onPress={onOpenAccount} />
+          </View>
         </View>
-        {items.length > 0 && (
-          <TouchableOpacity onPress={clearHistory} style={styles.clearBtn}>
-            <Trash2 size={15} color="#fca5a5" />
-            <Text style={styles.clearText}>Clear</Text>
-          </TouchableOpacity>
+
+        {paused && (
+          <View
+            style={[
+              styles.pausedBanner,
+              { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+            ]}
+          >
+            <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "600" }}>
+              History recording is paused
+            </Text>
+          </View>
         )}
-      </View>
 
-      {merged.length === 0 ? (
-        <View style={styles.center}>
-          <Text style={styles.empty}>
-            No reading history yet. Open any chapter or connect AniList to sync!
-          </Text>
-        </View>
-      ) : (
-        <FlatList
-          data={merged}
-          initialNumToRender={12}
-          maxToRenderPerBatch={12}
-          windowSize={7}
-          removeClippedSubviews
-          keyExtractor={(item) =>
-            item.kind === "local"
-              ? `local:${item.entry.id}`
-              : `anilist:${item.aniList.mediaId}`
-          }
-          contentContainerStyle={styles.list}
-          renderItem={({ item }) => {
-            if (item.kind === "local") {
-              const e = item.entry;
-              const pct =
-                e.totalPages > 0 ? Math.round((e.page / e.totalPages) * 100) : 0;
-              return (
-                <TouchableOpacity
-                  onPress={() =>
-                    onOpenReader(
-                      {
-                        id: e.mangaId,
-                        sourceId: e.sourceId,
-                        title: e.mangaTitle,
-                        coverUrl: e.coverUrl,
-                        coverHeaders: e.coverHeaders,
-                      },
-                      {
-                        id: e.chapterId,
-                        mangaId: e.mangaId,
-                        sourceId: e.sourceId,
-                        title: e.chapterTitle,
-                        chapterNumber: null,
-                        lang: "en",
-                      }
-                    )
-                  }
-                  style={[
-                    styles.row,
-                    { backgroundColor: colors.surface, borderColor: colors.border },
-                  ]}
-                >
-                  <Image
-                    source={{ uri: e.coverUrl, headers: e.coverHeaders }}
-                    style={styles.thumb}
-                  />
-                  <View style={styles.meta}>
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.mangaTitle, { color: colors.text }]}
-                    >
-                      {e.mangaTitle}
-                    </Text>
-                    <Text numberOfLines={1} style={styles.chTitle}>
-                      {e.chapterTitle}
-                      {item.aniList ? ` • AniList Ch. ${item.aniList.progress}` : ""}
-                    </Text>
-                    <View style={{ gap: 4 }}>
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                        }}
-                      >
-                        <Text style={styles.progress}>
-                          Page {e.page} / {e.totalPages}
-                        </Text>
-                        <Text style={styles.pctText}>{pct}%</Text>
-                      </View>
-                      <View style={styles.barTrack}>
-                        <View
-                          style={[
-                            styles.barFill,
-                            { width: `${Math.min(100, pct)}%` },
-                          ]}
-                        />
-                      </View>
-                    </View>
-                  </View>
-                  <View style={styles.playBtn}>
-                    <Play size={15} color="#ffffff" />
-                  </View>
-                </TouchableOpacity>
-              );
-            }
+        {searchOpen && (
+          <View
+            style={[
+              styles.searchWrap,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <Search size={15} color={colors.textMuted} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              autoFocus
+              placeholder="Search history..."
+              placeholderTextColor={colors.textMuted}
+              style={[styles.searchInput, { color: colors.text }]}
+            />
+          </View>
+        )}
 
-            const a = item.aniList;
-            const total = a.totalChapters;
-            const pct =
-              total && total > 0
-                ? Math.min(100, Math.round((a.progress / total) * 100))
-                : a.status === "COMPLETED"
-                ? 100
-                : 0;
-            const isOpening = openingTitle === a.title;
-
-            return (
-              <TouchableOpacity
-                onPress={() => void handleOpenAniListEntry(a)}
-                style={[
-                  styles.row,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
-                ]}
-              >
-                <Image source={{ uri: a.coverUrl }} style={styles.thumb} />
-                <View style={styles.meta}>
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.mangaTitle, { color: colors.text }]}
-                  >
-                    {a.title}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.chTitle}>
-                    AniList • {a.status}
-                  </Text>
-                  <View style={{ gap: 4 }}>
+        {sections.length === 0 ? (
+          <View style={styles.center}>
+            <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
+              No reading history yet.
+            </Text>
+          </View>
+        ) : (
+          sections.map((sec) => (
+            <View key={sec.label} style={styles.section}>
+              <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>
+                {sec.label}
+              </Text>
+              {sec.items.map((item) => {
+                if (item.kind === "local") {
+                  const e = item.entry;
+                  return (
                     <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                      }}
+                      key={`local:${e.id}`}
+                      style={[
+                        styles.row,
+                        { backgroundColor: colors.surface, borderColor: colors.border },
+                      ]}
                     >
-                      <Text style={styles.progress}>
-                        Ch. {a.progress}
-                        {total ? ` / ${total}` : ""}
-                      </Text>
-                      {pct > 0 && <Text style={styles.pctText}>{pct}%</Text>}
-                    </View>
-                    {pct > 0 && (
-                      <View style={styles.barTrack}>
-                        <View style={[styles.barFill, { width: `${pct}%` }]} />
+                      <Image
+                        source={{ uri: e.coverUrl, headers: e.coverHeaders }}
+                        style={styles.thumb}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.mangaTitle, { color: colors.text }]}
+                        >
+                          {e.mangaTitle}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.subText, { color: colors.textSecondary }]}
+                        >
+                          {e.chapterTitle}, page {e.page} of {e.totalPages}
+                        </Text>
                       </View>
-                    )}
+                      <TouchableOpacity
+                        onPress={() => {
+                          setUndoItem(e);
+                          void removeHistoryItem(e.id);
+                          setTimeout(() => setUndoItem(null), 4500);
+                        }}
+                        style={styles.delIcon}
+                      >
+                        <Trash2 size={15} color={colors.textMuted} />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() =>
+                          onOpenReader(
+                            {
+                              id: e.mangaId,
+                              sourceId: e.sourceId,
+                              title: e.mangaTitle,
+                              coverUrl: e.coverUrl,
+                              coverHeaders: e.coverHeaders,
+                            },
+                            {
+                              id: e.chapterId,
+                              mangaId: e.mangaId,
+                              sourceId: e.sourceId,
+                              title: e.chapterTitle,
+                              chapterNumber: null,
+                              lang: "en",
+                            }
+                          )
+                        }
+                        style={[styles.resumeBtn, { backgroundColor: colors.accent }]}
+                      >
+                        <Text style={[styles.resumeText, { color: colors.textOnAccent }]}>
+                          Resume
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                }
+
+                const a = item.aniList;
+                return (
+                  <View
+                    key={`ani:${a.mediaId}`}
+                    style={[
+                      styles.row,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
+                    ]}
+                  >
+                    <Image source={{ uri: a.coverUrl }} style={styles.thumb} />
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.mangaTitle, { color: colors.text }]}
+                      >
+                        {a.title}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.subText, { color: colors.textSecondary }]}
+                      >
+                        Ch. {a.progress}, from AniList
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={() => void handleOpenAniList(a)}
+                      style={[styles.resumeBtn, { backgroundColor: colors.accent }]}
+                    >
+                      <Text style={[styles.resumeText, { color: colors.textOnAccent }]}>
+                        Resume
+                      </Text>
+                    </TouchableOpacity>
                   </View>
-                </View>
-                <View style={[styles.playBtn, { backgroundColor: "#0284c7" }]}>
-                  {isOpening ? (
-                    <ActivityIndicator size="small" color="#ffffff" />
-                  ) : (
-                    <Search size={15} color="#ffffff" />
-                  )}
-                </View>
-              </TouchableOpacity>
-            );
-          }}
-        />
+                );
+              })}
+            </View>
+          ))
+        )}
+      </ScrollView>
+
+      {undoItem && (
+        <View
+          style={[
+            styles.snackbar,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Text numberOfLines={1} style={{ color: colors.text, fontSize: 13, flex: 1 }}>
+            Removed {undoItem.mangaTitle}
+          </Text>
+          <TouchableOpacity
+            onPress={() => {
+              void recordProgress(undoItem);
+              setUndoItem(null);
+            }}
+          >
+            <Text style={{ color: colors.accent, fontSize: 13, fontWeight: "700" }}>
+              Undo
+            </Text>
+          </TouchableOpacity>
+        </View>
       )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#09090b" },
-  header: {
+  container: { flex: 1 },
+  scroll: { paddingBottom: 28 },
+  topBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    paddingBottom: 10,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 12,
   },
-  titleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  title: { color: "#ffffff", fontSize: 22, fontWeight: "700" },
-  aniSyncPill: {
-    backgroundColor: "rgba(2,132,199,0.16)",
+  title: { fontSize: 22, fontWeight: "700" },
+  topActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: "rgba(56,189,248,0.35)",
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  aniSyncText: { color: "#38bdf8", fontSize: 10, fontWeight: "700" },
-  clearBtn: {
+  pausedBanner: {
+    marginHorizontal: 16,
+    marginBottom: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  searchWrap: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: "rgba(239,68,68,0.12)",
+    gap: 8,
+    marginHorizontal: 16,
+    marginBottom: 12,
+    paddingHorizontal: 12,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
   },
-  clearText: { color: "#fca5a5", fontSize: 12, fontWeight: "600" },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
-  empty: { color: "#71717a", fontSize: 13, textAlign: "center" },
-  list: { paddingHorizontal: 14, paddingBottom: 24, gap: 8 },
+  searchInput: { flex: 1, fontSize: 14 },
+  center: { paddingVertical: 80, alignItems: "center" },
+  section: { paddingHorizontal: 16, marginBottom: 16, gap: 8 },
+  sectionLabel: { fontSize: 12, fontWeight: "700", textTransform: "uppercase" },
   row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    backgroundColor: "#18181b",
-    borderRadius: 12,
+    gap: 10,
     padding: 10,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#27272a",
   },
-  thumb: { width: 48, height: 68, borderRadius: 8, backgroundColor: "#09090b" },
-  meta: { flex: 1, gap: 3 },
-  mangaTitle: { color: "#ffffff", fontSize: 14, fontWeight: "600" },
-  chTitle: { color: "#a1a1aa", fontSize: 12 },
-  progress: { color: "#71717a", fontSize: 11 },
-  pctText: { color: "#818cf8", fontSize: 11, fontWeight: "700" },
-  barTrack: {
-    height: 3,
-    borderRadius: 999,
-    backgroundColor: "rgba(129,140,248,0.18)",
-    overflow: "hidden",
-  },
-  barFill: { height: 3, borderRadius: 999, backgroundColor: "#6366f1" },
-  playBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: "#4f46e5",
+  thumb: { width: 42, height: 63, borderRadius: 6 },
+  mangaTitle: { fontSize: 14, fontWeight: "600" },
+  subText: { fontSize: 12, marginTop: 2 },
+  delIcon: { padding: 8 },
+  resumeBtn: {
+    paddingHorizontal: 12,
+    height: 36,
+    borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
+  },
+  resumeText: { fontSize: 12, fontWeight: "700" },
+  snackbar: {
+    position: "absolute",
+    bottom: 14,
+    left: 16,
+    right: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 10,
   },
 });

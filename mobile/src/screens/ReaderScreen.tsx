@@ -8,25 +8,33 @@ import {
   Modal,
   PanResponder,
   StyleSheet,
+  Switch,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   ArrowLeft,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   List,
-  Moon,
+  RotateCcw,
   Settings,
-  Sparkles,
   X,
 } from "lucide-react-native";
-import { fetchAniListInfo, parseChapterProgress, updateAniListProgress } from "../sources/anilist";
 import { getChapterPages, getMangaDetails } from "../sources/unified";
-import { useAniListAuth, useHistory, useLibrary, useReaderSettings } from "../storage/store";
-import type { Chapter, MangaItem, PageItem, ReadingMode } from "../types";
+import {
+  mangaKey,
+  useDownloads,
+  useHistory,
+  useHistoryPaused,
+  useLibrary,
+  useReaderSettings,
+} from "../storage/store";
+import { useTheme } from "../theme";
+import type { Chapter, FitMode, MangaItem, PageItem, ReadingMode } from "../types";
 
 interface Props {
   manga: MangaItem;
@@ -37,12 +45,42 @@ interface Props {
 }
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get("window");
+const TAP_HINT_KEY = "kuro.mobile.tapHintShown.v1";
 
-function WebtoonPage({ item }: { item: PageItem }) {
+function WebtoonPage({
+  item,
+  fitMode,
+}: {
+  item: PageItem;
+  fitMode: FitMode;
+}) {
   const [ratio, setRatio] = useState(1.42);
+  const [failed, setFailed] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
+
+  if (failed) {
+    return (
+      <View style={[styles.failedBox, { width: SCREEN_W, height: SCREEN_W * ratio }]}>
+        <Text style={{ color: "#A8A8B3", fontSize: 13 }}>Page failed to load</Text>
+        <TouchableOpacity
+          onPress={() => {
+            setFailed(false);
+            setRetryKey((k) => k + 1);
+          }}
+          style={styles.retryPageBtn}
+        >
+          <RotateCcw size={14} color="#ECECEE" />
+          <Text style={{ color: "#ECECEE", fontSize: 13, fontWeight: "600" }}>
+            Retry
+          </Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
 
   return (
     <Image
+      key={retryKey}
       source={{ uri: item.url, headers: item.headers }}
       onLoad={(e) => {
         const src = e.nativeEvent?.source;
@@ -50,7 +88,12 @@ function WebtoonPage({ item }: { item: PageItem }) {
           setRatio(src.height / src.width);
         }
       }}
-      style={{ width: SCREEN_W, height: SCREEN_W * ratio }}
+      onError={() => setFailed(true)}
+      style={
+        fitMode === "height"
+          ? { width: SCREEN_W, height: SCREEN_H }
+          : { width: SCREEN_W, height: SCREEN_W * ratio }
+      }
       resizeMode="contain"
     />
   );
@@ -63,10 +106,17 @@ export function ReaderScreen({
   onBack,
   onChangeChapter,
 }: Props) {
+  const { colors } = useTheme();
   const { settings, updateSettings } = useReaderSettings();
   const { items: historyItems, recordProgress } = useHistory();
+  const { paused: historyPaused } = useHistoryPaused();
   const { markChapterRead } = useLibrary();
-  const { aniListSession } = useAniListAuth();
+  const { downloads } = useDownloads();
+
+  const seriesIdKey = mangaKey(manga.sourceId, manga.id);
+  const activeMode: ReadingMode =
+    settings.perSeriesMode?.[seriesIdKey] ?? settings.readingMode;
+  const fitMode: FitMode = settings.fitMode ?? "width";
 
   const [chapters, setChapters] = useState<Chapter[]>(initialChapters ?? []);
   const [pages, setPages] = useState<PageItem[]>([]);
@@ -76,11 +126,13 @@ export function ReaderScreen({
   const [hudVisible, setHudVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [chapterSearch, setChapterSearch] = useState("");
   const [dimmer, setDimmer] = useState<0 | 0.25 | 0.45>(0);
   const [resumeToast, setResumeToast] = useState<string | null>(null);
+  const [tapHintVisible, setTapHintVisible] = useState(false);
 
   const flatListRef = useRef<FlatList<PageItem> | null>(null);
-  const scrubberWidthRef = useRef(SCREEN_W - 64);
+  const scrubberWidthRef = useRef(SCREEN_W - 88);
   const latestPageRef = useRef(0);
   const pagesLenRef = useRef(0);
   const historyRef = useRef(historyItems);
@@ -90,7 +142,7 @@ export function ReaderScreen({
 
   const flushProgress = useCallback(() => {
     const total = pagesLenRef.current;
-    if (total === 0) return;
+    if (total === 0 || historyPaused) return;
     void recordProgress({
       sourceId: manga.sourceId,
       mangaId: manga.id,
@@ -103,6 +155,7 @@ export function ReaderScreen({
       totalPages: total,
     });
   }, [
+    historyPaused,
     manga.sourceId,
     manga.id,
     manga.title,
@@ -119,7 +172,7 @@ export function ReaderScreen({
       const clamped = Math.max(0, Math.min(pagesLenRef.current - 1, index));
       setCurrentPage(clamped);
       latestPageRef.current = clamped;
-      if (settings.readingMode === "webtoon" && flatListRef.current) {
+      if (activeMode === "webtoon" && flatListRef.current) {
         try {
           flatListRef.current.scrollToIndex({
             index: clamped,
@@ -131,8 +184,20 @@ export function ReaderScreen({
         }
       }
     },
-    [settings.readingMode]
+    [activeMode]
   );
+
+  useEffect(() => {
+    if (activeMode === "webtoon") return;
+    AsyncStorage.getItem(TAP_HINT_KEY)
+      .then((v) => {
+        if (!v) {
+          setTapHintVisible(true);
+          void AsyncStorage.setItem(TAP_HINT_KEY, "1");
+        }
+      })
+      .catch(() => {});
+  }, [activeMode]);
 
   useEffect(() => {
     let active = true;
@@ -141,11 +206,15 @@ export function ReaderScreen({
     setCurrentPage(0);
     setResumeToast(null);
 
+    const chSrc = chapter.sourceId || manga.sourceId;
+    const dlKey = `${chSrc}:${manga.id}:${chapter.id}`;
+    const offline = downloads[dlKey];
+
     Promise.all([
       initialChapters && initialChapters.length > 0
         ? Promise.resolve(initialChapters)
-        : getMangaDetails(manga.sourceId, manga.id).then((d) => d.chapters),
-      getChapterPages(chapter.sourceId || manga.sourceId, chapter.id),
+        : getMangaDetails(manga.sourceId, manga.id).then((d) => d.chapters).catch(() => []),
+      offline ? Promise.resolve(offline.pages) : getChapterPages(chSrc, chapter.id),
     ])
       .then(([chList, pageList]) => {
         if (!active) return;
@@ -153,7 +222,6 @@ export function ReaderScreen({
         setPages(pageList);
         pagesLenRef.current = pageList.length;
 
-        // Restore saved progress (e.g. 40% -> resume at 41%)
         const saved = historyRef.current.find(
           (h) => h.chapterId === chapter.id && h.mangaId === manga.id
         );
@@ -162,8 +230,7 @@ export function ReaderScreen({
             saved.page < pageList.length ? saved.page : pageList.length - 1;
           setCurrentPage(resumeIdx);
           latestPageRef.current = resumeIdx;
-          const pct = Math.round(((resumeIdx + 1) / pageList.length) * 100);
-          setResumeToast(`Resumed at ${pct}% • Page ${resumeIdx + 1}/${pageList.length}`);
+          setResumeToast(`Resumed at page ${resumeIdx + 1}`);
           setTimeout(() => {
             if (active && flatListRef.current) {
               try {
@@ -173,7 +240,7 @@ export function ReaderScreen({
                   viewPosition: 0,
                 });
               } catch {
-                // fallback handled by onScrollToIndexFailed
+                // fallback handled
               }
             }
           }, 120);
@@ -191,15 +258,13 @@ export function ReaderScreen({
     return () => {
       active = false;
     };
-  }, [manga.sourceId, manga.id, chapter.id, initialChapters]);
+  }, [manga.sourceId, manga.id, chapter.id, chapter.sourceId, initialChapters, downloads]);
 
   useEffect(() => {
     if (!resumeToast) return;
-    const t = setTimeout(() => setResumeToast(null), 2800);
+    const t = setTimeout(() => setResumeToast(null), 2400);
     return () => clearTimeout(t);
-  }, [resumeToast]);
-
-  const ordered = useMemo(
+  }, [resumeToast]);  const ordered = useMemo(
     () =>
       [...chapters].sort(
         (a, b) => (a.chapterNumber ?? 0) - (b.chapterNumber ?? 0)
@@ -207,10 +272,24 @@ export function ReaderScreen({
     [chapters]
   );
 
+  const filteredChapters = useMemo(() => {
+    if (!chapterSearch.trim()) return ordered;
+    return ordered.filter(
+      (c) =>
+        c.title.toLowerCase().includes(chapterSearch.trim().toLowerCase()) ||
+        String(c.chapterNumber ?? "").includes(chapterSearch.trim())
+    );
+  }, [ordered, chapterSearch]);
+
   const chIdx = ordered.findIndex((c) => c.id === chapter.id);
   const prevCh = chIdx > 0 ? ordered[chIdx - 1] : null;
   const nextCh =
     chIdx >= 0 && chIdx < ordered.length - 1 ? ordered[chIdx + 1] : null;
+  const nextChDownloaded = nextCh
+    ? Boolean(
+        downloads[`${nextCh.sourceId || manga.sourceId}:${manga.id}:${nextCh.id}`]
+      )
+    : false;
 
   useEffect(() => {
     if (pages.length === 0) return;
@@ -224,29 +303,11 @@ export function ReaderScreen({
   }, [pages.length, manga.sourceId, manga.id, chapter.id, chapter.title, markChapterRead]);
 
   useEffect(() => {
-    if (pages.length === 0 || !aniListSession?.token) return;
-    const chNum = parseChapterProgress(chapter.chapterNumber, chapter.title);
-    if (!chNum) return;
-    void fetchAniListInfo(manga.title).then((info) => {
-      if (info?.id) {
-        void updateAniListProgress({
-          token: aniListSession.token,
-          mediaId: info.id,
-          progress: chNum,
-          status: "CURRENT",
-        });
-      }
-    });
-  }, [pages.length, manga.title, chapter.chapterNumber, chapter.title, aniListSession?.token]);
-
-  // Debounced progress save while reading
-  useEffect(() => {
     if (pages.length === 0) return;
     const timer = setTimeout(flushProgress, 500);
     return () => clearTimeout(timer);
   }, [pages.length, currentPage, flushProgress]);
 
-  // Flush immediately when app goes to background or component unmounts
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "background" || state === "inactive") {
@@ -281,15 +342,19 @@ export function ReaderScreen({
   );
 
   function handlePageTap(x: number) {
+    if (tapHintVisible) {
+      setTapHintVisible(false);
+      return;
+    }
     if (settingsOpen) {
       setSettingsOpen(false);
       return;
     }
-    if (settings.readingMode === "webtoon") {
+    if (activeMode === "webtoon") {
       setHudVisible((v) => !v);
       return;
     }
-    const isRtl = settings.readingMode === "single-rtl";
+    const isRtl = activeMode === "single-rtl";
     if (x < SCREEN_W * 0.33) {
       if (isRtl) {
         if (currentPage < pages.length - 1) setCurrentPage((p) => p + 1);
@@ -325,12 +390,13 @@ export function ReaderScreen({
 
   const progressPct =
     pages.length > 0 ? Math.round(((currentPage + 1) / pages.length) * 100) : 0;
+  const readerBg = settings.oledBlack ? "#000000" : "#121214";
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: readerBg }]}>
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator size="large" color="#818cf8" />
+          <ActivityIndicator size="large" color={colors.accent} />
           <Text style={styles.loadingText}>Loading pages...</Text>
         </View>
       ) : error ? (
@@ -340,7 +406,7 @@ export function ReaderScreen({
             <Text style={styles.errorBackText}>Go Back</Text>
           </TouchableOpacity>
         </View>
-      ) : settings.readingMode === "webtoon" ? (
+      ) : activeMode === "webtoon" ? (
         <FlatList
           ref={flatListRef}
           data={pages}
@@ -372,39 +438,36 @@ export function ReaderScreen({
                 else setHudVisible((v) => !v);
               }}
             >
-              <WebtoonPage item={item} />
+              <WebtoonPage item={item} fitMode={fitMode} />
             </TouchableOpacity>
           )}
           ListFooterComponent={
-            <View style={styles.endFooter}>
-              <Text style={styles.endBadge}>CHAPTER COMPLETE</Text>
-              <Text style={styles.endLabel}>{chapter.title}</Text>
-              <View style={styles.endActions}>
-                {prevCh && (
-                  <TouchableOpacity
-                    onPress={() => {
-                      flushProgress();
-                      onChangeChapter(prevCh);
-                    }}
-                    style={styles.endPrevBtn}
-                  >
-                    <ChevronLeft size={16} color="#e4e4e7" />
-                    <Text style={styles.endBtnText}>Previous</Text>
-                  </TouchableOpacity>
-                )}
-                {nextCh && (
-                  <TouchableOpacity
-                    onPress={() => {
-                      flushProgress();
-                      onChangeChapter(nextCh);
-                    }}
-                    style={styles.endNextBtn}
-                  >
-                    <Text style={styles.endBtnText}>Next Chapter</Text>
-                    <ChevronRight size={16} color="#ffffff" />
-                  </TouchableOpacity>
-                )}
-              </View>
+            <View style={[styles.endFooter, { backgroundColor: readerBg }]}>
+              <Text style={styles.endLabel}>{chapter.title} finished</Text>
+              {nextCh && (
+                <Text style={styles.endNextSub}>
+                  Next: {nextCh.title}
+                  {nextChDownloaded ? ", downloaded" : ""}
+                </Text>
+              )}
+              {nextCh && (
+                <TouchableOpacity
+                  onPress={() => {
+                    flushProgress();
+                    onChangeChapter(nextCh);
+                  }}
+                  style={[styles.endNextBtn, { backgroundColor: colors.accent }]}
+                >
+                  <Text style={[styles.endBtnText, { color: colors.textOnAccent }]}>
+                    Read {nextCh.title}
+                  </Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity onPress={onBack} style={styles.endBackBtn}>
+                <Text style={{ color: "#A8A8B3", fontSize: 13, fontWeight: "600" }}>
+                  Back to series
+                </Text>
+              </TouchableOpacity>
             </View>
           }
         />
@@ -427,7 +490,6 @@ export function ReaderScreen({
         </TouchableOpacity>
       )}
 
-      {/* Night Dimmer Overlay */}
       {dimmer > 0 && (
         <View
           pointerEvents="none"
@@ -438,25 +500,54 @@ export function ReaderScreen({
         />
       )}
 
-      {/* Auto-Resume Toast */}
+      {/* First-use Tap Zones Guide */}
+      {tapHintVisible && (
+        <TouchableOpacity
+          activeOpacity={1}
+          onPress={() => setTapHintVisible(false)}
+          style={styles.tapGuide}
+        >
+          <View style={styles.tapZone}>
+            <Text style={styles.tapZoneText}>
+              {activeMode === "single-rtl" ? "Next" : "Previous"}
+            </Text>
+          </View>
+          <View style={[styles.tapZone, styles.tapZoneMid]}>
+            <Text style={styles.tapZoneText}>Controls</Text>
+          </View>
+          <View style={styles.tapZone}>
+            <Text style={styles.tapZoneText}>
+              {activeMode === "single-rtl" ? "Previous" : "Next"}
+            </Text>
+          </View>
+        </TouchableOpacity>
+      )}
+
+      {/* Auto-Resume Toast with Start Over */}
       {resumeToast && (
-        <View pointerEvents="none" style={styles.resumeToast}>
-          <Sparkles size={13} color="#a5b4fc" />
+        <View style={styles.resumeToast}>
           <Text style={styles.resumeToastText}>{resumeToast}</Text>
+          <TouchableOpacity
+            onPress={() => {
+              setResumeToast(null);
+              jumpToPage(0, false);
+            }}
+          >
+            <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "700" }}>
+              Start over
+            </Text>
+          </TouchableOpacity>
         </View>
       )}
 
-      {/* Floating Compact Progress Pill when HUD is hidden */}
       {!hudVisible && settings.showPageNumber && pages.length > 0 && (
         <View pointerEvents="none" style={styles.floatingPill}>
-          <Text style={styles.floatingPillPct}>{progressPct}%</Text>
           <Text style={styles.floatingPillText}>
             {currentPage + 1} / {pages.length}
           </Text>
         </View>
       )}
 
-      {/* Modern Floating Top Bar */}
       {hudVisible && (
         <View style={styles.topHud}>
           <TouchableOpacity
@@ -466,72 +557,52 @@ export function ReaderScreen({
             }}
             style={styles.hudIconBtn}
           >
-            <ArrowLeft size={19} color="#ffffff" />
+            <ArrowLeft size={19} color="#ECECEE" />
           </TouchableOpacity>
 
-          <TouchableOpacity
-            onPress={() => setChaptersOpen(true)}
-            style={styles.hudCenterPill}
-          >
-            <Text numberOfLines={1} style={styles.hudTitle}>
-              {manga.title}
-            </Text>
-            <View style={styles.hudSubRow}>
-              <Text numberOfLines={1} style={styles.hudSub}>
-                {chapter.title}
-              </Text>
-              <ChevronDown size={13} color="#a5b4fc" />
-            </View>
-          </TouchableOpacity>
+          <Text numberOfLines={1} style={styles.hudTitle}>
+            {manga.title}, {chapter.title}
+          </Text>
 
           <TouchableOpacity
             onPress={() => setSettingsOpen(true)}
             style={styles.hudIconBtn}
           >
-            <Settings size={18} color="#ffffff" />
+            <Settings size={18} color="#ECECEE" />
           </TouchableOpacity>
         </View>
       )}
 
-      {/* Modern Floating Bottom Dock with Interactive Scrubber */}
       {hudVisible && (
         <View style={styles.bottomHud}>
-          <View style={styles.progressHeader}>
-            <View style={styles.pctBadge}>
-              <Text style={styles.pctBadgeText}>{progressPct}%</Text>
+          <View style={styles.scrubberRow}>
+            <Text style={styles.pageNum}>{currentPage + 1}</Text>
+            <View
+              style={styles.scrubberHitArea}
+              onLayout={(e) => {
+                scrubberWidthRef.current = e.nativeEvent.layout.width;
+              }}
+              {...scrubberResponder.panHandlers}
+            >
+              <View style={styles.scrubberTrack}>
+                <View
+                  style={[
+                    styles.scrubberFill,
+                    { backgroundColor: colors.accent, width: `${progressPct}%` },
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.scrubberThumb,
+                    {
+                      borderColor: colors.accent,
+                      left: `${Math.max(0, Math.min(95, progressPct - 2))}%`,
+                    },
+                  ]}
+                />
+              </View>
             </View>
-            <Text style={styles.pageText}>
-              {pages.length > 0
-                ? `Page ${currentPage + 1} of ${pages.length}`
-                : "0 / 0"}
-            </Text>
-            <Text style={styles.modeMiniTag}>
-              {settings.readingMode === "webtoon"
-                ? "Webtoon"
-                : settings.readingMode === "single-rtl"
-                ? "RTL"
-                : "LTR"}
-            </Text>
-          </View>
-
-          <View
-            style={styles.scrubberHitArea}
-            onLayout={(e) => {
-              scrubberWidthRef.current = e.nativeEvent.layout.width;
-            }}
-            {...scrubberResponder.panHandlers}
-          >
-            <View style={styles.scrubberTrack}>
-              <View
-                style={[styles.scrubberFill, { width: `${progressPct}%` }]}
-              />
-              <View
-                style={[
-                  styles.scrubberThumb,
-                  { left: `${Math.max(0, Math.min(96, progressPct - 2))}%` },
-                ]}
-              />
-            </View>
+            <Text style={styles.pageNum}>{pages.length}</Text>
           </View>
 
           <View style={styles.bottomRow}>
@@ -545,16 +616,16 @@ export function ReaderScreen({
               }}
               style={[styles.chNavBtn, !prevCh && styles.disabled]}
             >
-              <ChevronLeft size={17} color="#ffffff" />
-              <Text style={styles.chNavText}>Prev</Text>
+              <ChevronLeft size={16} color="#ECECEE" />
+              <Text style={styles.chNavText}>Previous</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               onPress={() => setChaptersOpen(true)}
               style={styles.chListBtn}
             >
-              <List size={15} color="#c7d2fe" />
-              <Text style={styles.chListText}>Chapters</Text>
+              <List size={15} color="#ECECEE" />
+              <Text style={styles.chNavText}>Chapters</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -565,16 +636,22 @@ export function ReaderScreen({
                   onChangeChapter(nextCh);
                 }
               }}
-              style={[styles.chNavBtnPrimary, !nextCh && styles.disabled]}
+              style={[
+                styles.chNavBtn,
+                { backgroundColor: colors.accent },
+                !nextCh && styles.disabled,
+              ]}
             >
-              <Text style={styles.chNavText}>Next</Text>
-              <ChevronRight size={17} color="#ffffff" />
+              <Text style={[styles.chNavText, { color: colors.textOnAccent }]}>
+                Next
+              </Text>
+              <ChevronRight size={16} color={colors.textOnAccent} />
             </TouchableOpacity>
           </View>
         </View>
       )}
 
-      {/* Bottom Sheet: Reader Settings */}
+      {/* Reader Settings Bottom Sheet */}
       <Modal
         visible={settingsOpen}
         transparent
@@ -586,100 +663,149 @@ export function ReaderScreen({
           onPress={() => setSettingsOpen(false)}
           style={styles.sheetBackdrop}
         >
-          <TouchableOpacity
-            activeOpacity={1}
-            style={styles.settingsSheet}
-          >
+          <TouchableOpacity activeOpacity={1} style={styles.settingsSheet}>
             <View style={styles.sheetHandle} />
             <View style={styles.settingsHeader}>
-              <Text style={styles.settingsTitle}>Reader Settings</Text>
+              <Text style={styles.settingsTitle}>Reader settings</Text>
               <TouchableOpacity onPress={() => setSettingsOpen(false)}>
-                <X size={18} color="#a1a1aa" />
+                <X size={18} color="#A8A8B3" />
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.settingsLabel}>Reading Mode</Text>
+            <Text style={styles.settingsLabel}>Mode (saved for this series)</Text>
             <View style={styles.modeRow}>
               {(
                 [
-                  ["webtoon", "Webtoon"],
-                  ["single-rtl", "Manga (RTL)"],
-                  ["single-ltr", "Single (LTR)"],
+                  ["webtoon", "Vertical"],
+                  ["single-rtl", "Right-left"],
+                  ["single-ltr", "L-right"],
                 ] as Array<[ReadingMode, string]>
-              ).map(([k, label]) => (
-                <TouchableOpacity
-                  key={k}
-                  onPress={() => void updateSettings({ readingMode: k })}
-                  style={[
-                    styles.modeChip,
-                    settings.readingMode === k && styles.modeChipActive,
-                  ]}
-                >
-                  <Text
+              ).map(([k, label]) => {
+                const active = activeMode === k;
+                return (
+                  <TouchableOpacity
+                    key={k}
+                    onPress={() =>
+                      void updateSettings({
+                        perSeriesMode: {
+                          ...(settings.perSeriesMode ?? {}),
+                          [seriesIdKey]: k,
+                        },
+                      })
+                    }
                     style={[
-                      styles.modeChipText,
-                      settings.readingMode === k && styles.modeChipTextActive,
+                      styles.modeChip,
+                      active && { backgroundColor: colors.accent, borderColor: colors.accent },
                     ]}
                   >
-                    {label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+                    <Text
+                      style={[
+                        styles.modeChipText,
+                        active && { color: colors.textOnAccent },
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
 
-            <Text style={styles.settingsLabel}>Night Dimmer</Text>
+            <Text style={styles.settingsLabel}>Fit</Text>
             <View style={styles.modeRow}>
               {(
                 [
-                  [0, "Off"],
-                  [0.25, "25%"],
-                  [0.45, "45%"],
-                ] as Array<[0 | 0.25 | 0.45, string]>
-              ).map(([val, label]) => (
-                <TouchableOpacity
-                  key={label}
-                  onPress={() => setDimmer(val)}
-                  style={[
-                    styles.modeChip,
-                    dimmer === val && styles.modeChipActive,
-                  ]}
-                >
-                  <Moon size={12} color="#e4e4e7" />
-                  <Text
+                  ["width", "Width"],
+                  ["height", "Height"],
+                  ["original", "Original"],
+                ] as Array<[FitMode, string]>
+              ).map(([k, label]) => {
+                const active = fitMode === k;
+                return (
+                  <TouchableOpacity
+                    key={k}
+                    onPress={() => void updateSettings({ fitMode: k })}
                     style={[
-                      styles.modeChipText,
-                      dimmer === val && styles.modeChipTextActive,
+                      styles.modeChip,
+                      active && { backgroundColor: colors.accent, borderColor: colors.accent },
                     ]}
                   >
-                    {label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+                    <Text
+                      style={[
+                        styles.modeChipText,
+                        active && { color: colors.textOnAccent },
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
 
-            <TouchableOpacity
-              onPress={() =>
-                void updateSettings({ showPageNumber: !settings.showPageNumber })
-              }
-              style={styles.toggleRow}
-            >
-              <Text style={styles.settingsLabel}>Show Floating Progress Pill</Text>
-              <View
-                style={[
-                  styles.pillSwitch,
-                  settings.showPageNumber && styles.pillSwitchOn,
-                ]}
-              >
-                <Text style={styles.toggleVal}>
-                  {settings.showPageNumber ? "ON" : "OFF"}
-                </Text>
+            <Text style={styles.settingsLabel}>Brightness / Dimmer</Text>
+            <View style={styles.modeRow}>
+              {(
+                [
+                  [0, "100%"],
+                  [0.25, "75%"],
+                  [0.45, "55%"],
+                ] as Array<[0 | 0.25 | 0.45, string]>
+              ).map(([val, label]) => {
+                const active = dimmer === val;
+                return (
+                  <TouchableOpacity
+                    key={label}
+                    onPress={() => setDimmer(val)}
+                    style={[
+                      styles.modeChip,
+                      active && { backgroundColor: colors.accent, borderColor: colors.accent },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.modeChipText,
+                        active && { color: colors.textOnAccent },
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {[
+              {
+                label: "Keep screen on",
+                value: Boolean(settings.keepScreenOn),
+                onChange: (v: boolean) => void updateSettings({ keepScreenOn: v }),
+              },
+              {
+                label: "Volume keys turn pages",
+                value: Boolean(settings.volumeKeys),
+                onChange: (v: boolean) => void updateSettings({ volumeKeys: v }),
+              },
+              {
+                label: "Lock orientation",
+                value: Boolean(settings.lockOrientation),
+                onChange: (v: boolean) => void updateSettings({ lockOrientation: v }),
+              },
+            ].map((t) => (
+              <View key={t.label} style={styles.toggleRow}>
+                <Text style={{ color: "#ECECEE", fontSize: 14 }}>{t.label}</Text>
+                <Switch
+                  value={t.value}
+                  onValueChange={t.onChange}
+                  trackColor={{ true: colors.accent, false: "#2C2C33" }}
+                />
               </View>
-            </TouchableOpacity>
+            ))}
           </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
 
-      {/* Bottom Sheet: Quick Chapter Picker */}
+      {/* Chapter Picker Bottom Sheet */}
       <Modal
         visible={chaptersOpen}
         transparent
@@ -694,17 +820,20 @@ export function ReaderScreen({
           <TouchableOpacity activeOpacity={1} style={styles.chaptersSheet}>
             <View style={styles.sheetHandle} />
             <View style={styles.settingsHeader}>
-              <Text style={styles.settingsTitle}>
-                Chapters ({ordered.length})
-              </Text>
-              <TouchableOpacity onPress={() => setChaptersOpen(false)}>
-                <X size={18} color="#a1a1aa" />
-              </TouchableOpacity>
+              <Text style={styles.settingsTitle}>Chapters</Text>
+              <TextInput
+                value={chapterSearch}
+                onChangeText={setChapterSearch}
+                placeholder="Jump to number"
+                placeholderTextColor="#747480"
+                keyboardType="numeric"
+                style={styles.chJumpInput}
+              />
             </View>
             <FlatList
-              data={ordered}
+              data={filteredChapters}
               keyExtractor={(c) => c.id}
-              style={{ maxHeight: SCREEN_H * 0.52 }}
+              style={{ maxHeight: SCREEN_H * 0.5 }}
               renderItem={({ item }) => {
                 const isCur = item.id === chapter.id;
                 return (
@@ -716,15 +845,25 @@ export function ReaderScreen({
                         onChangeChapter(item);
                       }
                     }}
-                    style={[styles.chRow, isCur && styles.chRowActive]}
+                    style={[
+                      styles.chRow,
+                      isCur && { backgroundColor: "rgba(255,138,101,0.14)" },
+                    ]}
                   >
                     <Text
                       numberOfLines={1}
-                      style={[styles.chRowTitle, isCur && styles.chRowTitleActive]}
+                      style={[
+                        styles.chRowTitle,
+                        isCur && { color: colors.accent, fontWeight: "700" },
+                      ]}
                     >
                       {item.title}
                     </Text>
-                    {isCur && <Text style={styles.chNowBadge}>Reading</Text>}
+                    {isCur && (
+                      <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "700" }}>
+                        Current, page {currentPage + 1}
+                      </Text>
+                    )}
                   </TouchableOpacity>
                 );
               }}
@@ -737,37 +876,54 @@ export function ReaderScreen({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#000000" },
-  center: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 12,
-    padding: 24,
-  },
-  loadingText: { color: "#a1a1aa", fontSize: 13 },
+  container: { flex: 1 },
+  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24 },
+  loadingText: { color: "#A8A8B3", fontSize: 13 },
   errorText: { color: "#fca5a5", fontSize: 14, textAlign: "center" },
-  errorBackBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 10,
-    backgroundColor: "#27272a",
-  },
-  errorBackText: { color: "#ffffff", fontSize: 13, fontWeight: "600" },
+  errorBackBtn: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 10, backgroundColor: "#26262C" },
+  errorBackText: { color: "#ECECEE", fontSize: 13, fontWeight: "600" },
   singleWrap: { flex: 1, justifyContent: "center", alignItems: "center" },
   singleImg: { width: SCREEN_W, height: SCREEN_H },
+  failedBox: {
+    backgroundColor: "#1C1C20",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  retryPageBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: "#2C2C33",
+  },
+  tapGuide: {
+    position: "absolute", top: 0, left: 0, right: 0, bottom: 0,
+    flexDirection: "row",
+    backgroundColor: "rgba(0,0,0,0.55)",
+    zIndex: 50,
+  },
+  tapZone: { flex: 1, alignItems: "center", justifyContent: "center" },
+  tapZoneMid: {
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+  },
+  tapZoneText: { color: "#ECECEE", fontSize: 15, fontWeight: "700" },
   topHud: {
     position: "absolute",
     top: 12,
-    left: 12,
-    right: 12,
+    left: 16,
+    right: 16,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
     paddingHorizontal: 10,
     paddingVertical: 8,
-    borderRadius: 18,
-    backgroundColor: "rgba(14,14,18,0.88)",
+    borderRadius: 16,
+    backgroundColor: "rgba(18,18,20,0.9)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.1)",
   },
@@ -779,87 +935,52 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  hudCenterPill: { flex: 1, alignItems: "center", gap: 1 },
-  hudTitle: { color: "#ffffff", fontSize: 13, fontWeight: "700" },
-  hudSubRow: { flexDirection: "row", alignItems: "center", gap: 4 },
-  hudSub: { color: "#a5b4fc", fontSize: 11, fontWeight: "600" },
+  hudTitle: { flex: 1, color: "#ECECEE", fontSize: 13, fontWeight: "700" },
   resumeToast: {
     position: "absolute",
-    top: 78,
+    top: 74,
     alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    backgroundColor: "rgba(15,15,24,0.92)",
+    gap: 10,
+    backgroundColor: "rgba(28,28,32,0.95)",
     borderWidth: 1,
-    borderColor: "rgba(99,102,241,0.5)",
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    borderColor: "rgba(255,255,255,0.15)",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: 999,
   },
-  resumeToastText: { color: "#e0e7ff", fontSize: 11, fontWeight: "700" },
+  resumeToastText: { color: "#ECECEE", fontSize: 12, fontWeight: "600" },
   bottomHud: {
     position: "absolute",
     bottom: 14,
-    left: 12,
-    right: 12,
-    borderRadius: 20,
-    backgroundColor: "rgba(14,14,18,0.9)",
+    left: 24,
+    right: 24,
+    borderRadius: 18,
+    backgroundColor: "rgba(18,18,20,0.92)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.1)",
     paddingHorizontal: 14,
-    paddingTop: 12,
-    paddingBottom: 12,
+    paddingVertical: 12,
     gap: 10,
   },
-  progressHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  pctBadge: {
-    backgroundColor: "rgba(99,102,241,0.22)",
-    borderWidth: 1,
-    borderColor: "rgba(99,102,241,0.45)",
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
-  pctBadgeText: { color: "#c7d2fe", fontSize: 11, fontWeight: "800" },
-  pageText: { color: "#e4e4e7", fontSize: 12, fontWeight: "600" },
-  modeMiniTag: {
-    color: "#a1a1aa",
-    fontSize: 11,
-    fontWeight: "600",
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-    backgroundColor: "rgba(255,255,255,0.06)",
-  },
-  scrubberHitArea: {
-    height: 24,
-    justifyContent: "center",
-  },
+  scrubberRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  pageNum: { color: "#A8A8B3", fontSize: 12, fontWeight: "600", minWidth: 26, textAlign: "center" },
+  scrubberHitArea: { flex: 1, height: 24, justifyContent: "center" },
   scrubberTrack: {
-    height: 5,
-    backgroundColor: "rgba(255,255,255,0.14)",
+    height: 4,
+    backgroundColor: "rgba(255,255,255,0.16)",
     borderRadius: 999,
-    position: "relative",
     justifyContent: "center",
   },
-  scrubberFill: {
-    height: 5,
-    backgroundColor: "#6366f1",
-    borderRadius: 999,
-  },
+  scrubberFill: { height: 4, borderRadius: 999 },
   scrubberThumb: {
     position: "absolute",
     width: 14,
     height: 14,
     borderRadius: 7,
-    backgroundColor: "#ffffff",
+    backgroundColor: "#FFFFFF",
     borderWidth: 2.5,
-    borderColor: "#6366f1",
   },
   bottomRow: {
     flexDirection: "row",
@@ -871,174 +992,93 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 38,
+    borderRadius: 10,
     backgroundColor: "rgba(255,255,255,0.08)",
-  },
-  chNavBtnPrimary: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 12,
-    backgroundColor: "#4f46e5",
   },
   chListBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 12,
-    backgroundColor: "rgba(99,102,241,0.14)",
-    borderWidth: 1,
-    borderColor: "rgba(99,102,241,0.3)",
+    paddingHorizontal: 12,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: "rgba(255,255,255,0.08)",
   },
-  chListText: { color: "#e0e7ff", fontSize: 12, fontWeight: "700" },
-  chNavText: { color: "#ffffff", fontSize: 13, fontWeight: "700" },
+  chNavText: { color: "#ECECEE", fontSize: 12, fontWeight: "700" },
   disabled: { opacity: 0.35 },
   floatingPill: {
     position: "absolute",
-    bottom: 18,
-    right: 14,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: "rgba(12,12,16,0.82)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.14)",
+    bottom: 16,
+    right: 16,
+    backgroundColor: "rgba(18,18,20,0.82)",
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
   },
-  floatingPillPct: { color: "#818cf8", fontSize: 11, fontWeight: "800" },
-  floatingPillText: { color: "#e4e4e7", fontSize: 11, fontWeight: "600" },
-  sheetBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.55)",
-    justifyContent: "flex-end",
-  },
+  floatingPillText: { color: "#ECECEE", fontSize: 11, fontWeight: "600" },
+  sheetBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
   settingsSheet: {
-    backgroundColor: "#141418",
+    backgroundColor: "#1C1C20",
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    borderTopWidth: 1,
-    borderColor: "rgba(255,255,255,0.12)",
     padding: 18,
     paddingBottom: 28,
     gap: 12,
   },
   chaptersSheet: {
-    backgroundColor: "#141418",
+    backgroundColor: "#1C1C20",
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    borderTopWidth: 1,
-    borderColor: "rgba(255,255,255,0.12)",
     padding: 18,
     paddingBottom: 26,
     gap: 10,
   },
-  sheetHandle: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: "#3f3f46",
-    alignSelf: "center",
-    marginBottom: 4,
-  },
-  settingsHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  settingsTitle: { color: "#ffffff", fontSize: 16, fontWeight: "700" },
-  settingsLabel: { color: "#a1a1aa", fontSize: 12, fontWeight: "600" },
+  sheetHandle: { width: 38, height: 4, borderRadius: 2, backgroundColor: "#3f3f46", alignSelf: "center" },
+  settingsHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 },
+  settingsTitle: { color: "#ECECEE", fontSize: 16, fontWeight: "700" },
+  settingsLabel: { color: "#A8A8B3", fontSize: 12, fontWeight: "600" },
   modeRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   modeChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 10,
-    backgroundColor: "#202026",
+    backgroundColor: "#26262C",
     borderWidth: 1,
-    borderColor: "#2e2e38",
+    borderColor: "#2C2C33",
   },
-  modeChipActive: { backgroundColor: "#4f46e5", borderColor: "#6366f1" },
-  modeChipText: { color: "#a1a1aa", fontSize: 12, fontWeight: "600" },
-  modeChipTextActive: { color: "#ffffff" },
-  toggleRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingTop: 6,
-  },
-  pillSwitch: {
+  modeChipText: { color: "#A8A8B3", fontSize: 12, fontWeight: "600" },
+  toggleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingTop: 4 },
+  chJumpInput: {
+    height: 36,
+    width: 150,
+    borderRadius: 8,
+    backgroundColor: "#121214",
     paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: "#27272a",
+    color: "#ECECEE",
+    fontSize: 12,
   },
-  pillSwitchOn: { backgroundColor: "#4f46e5" },
-  toggleVal: { color: "#ffffff", fontSize: 11, fontWeight: "700" },
   chRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingVertical: 12,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     borderRadius: 10,
-    marginBottom: 4,
   },
-  chRowActive: {
-    backgroundColor: "rgba(99,102,241,0.16)",
-    borderWidth: 1,
-    borderColor: "rgba(99,102,241,0.35)",
-  },
-  chRowTitle: { color: "#d4d4d8", fontSize: 13, fontWeight: "500", flex: 1 },
-  chRowTitleActive: { color: "#ffffff", fontWeight: "700" },
-  chNowBadge: {
-    color: "#818cf8",
-    fontSize: 11,
-    fontWeight: "700",
-    marginLeft: 8,
-  },
-  endFooter: {
-    padding: 28,
-    alignItems: "center",
-    gap: 12,
-    borderTopWidth: 1,
-    borderTopColor: "#18181b",
-    backgroundColor: "#09090b",
-  },
-  endBadge: {
-    color: "#818cf8",
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1,
-  },
-  endLabel: { color: "#ffffff", fontSize: 15, fontWeight: "700" },
-  endActions: { flexDirection: "row", gap: 10 },
-  endPrevBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "#27272a",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 12,
-  },
+  chRowTitle: { color: "#ECECEE", fontSize: 13, flex: 1 },
+  endFooter: { padding: 32, alignItems: "center", gap: 10 },
+  endLabel: { color: "#ECECEE", fontSize: 16, fontWeight: "700" },
+  endNextSub: { color: "#A8A8B3", fontSize: 13 },
   endNextBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "#4f46e5",
-    paddingHorizontal: 18,
-    paddingVertical: 10,
+    marginTop: 6,
+    paddingHorizontal: 24,
+    height: 46,
     borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  endBtnText: { color: "#ffffff", fontSize: 13, fontWeight: "600" },
+  endBtnText: { fontSize: 14, fontWeight: "700" },
+  endBackBtn: { paddingVertical: 10 },
 });
