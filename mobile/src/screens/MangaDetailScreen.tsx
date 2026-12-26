@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -30,6 +30,7 @@ import {
 } from "lucide-react-native";
 import { WebView } from "react-native-webview";
 import { fetchAniListInfo, type AniListMangaInfo } from "../sources/anilist";
+import { parseAsuraDetailsHtml } from "../sources/asurascans";
 import { getChapterPages, getMangaDetails } from "../sources/unified";
 import {
   mangaKey,
@@ -91,6 +92,8 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
   const [longPressCh, setLongPressCh] = useState<Chapter | null>(null);
   const [downloadingChId, setDownloadingChId] = useState<string | null>(null);
   const [webViewOpen, setWebViewOpen] = useState(false);
+  const webViewRef = useRef<WebView<{}> | null>(null);
+  const webViewParsedRef = useRef<MangaDetails | null>(null);
 
   const load = async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -274,7 +277,7 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
             </TouchableOpacity>
             {manga.webUrl && (
               <TouchableOpacity
-                onPress={() => setWebViewOpen(true)}
+                onPress={() => { webViewParsedRef.current = null; setWebViewOpen(true); }}
                 style={[styles.retryBtn, { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, flexDirection: "row", alignItems: "center", gap: 6 }]}
               >
                 <Globe size={15} color={colors.text} />
@@ -899,17 +902,87 @@ export function MangaDetailScreen({ manga, onBack, onOpenReader }: Props) {
           </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
-      <Modal visible={webViewOpen} animationType="slide" onRequestClose={() => setWebViewOpen(false)}>
+      <Modal
+        visible={webViewOpen}
+        animationType="slide"
+        onRequestClose={() => {
+          setWebViewOpen(false);
+          if (webViewParsedRef.current) {
+            setDetails(webViewParsedRef.current);
+            setError(null);
+            setLoading(false);
+          } else {
+            void load();
+          }
+        }}
+      >
         <View style={{ flex: 1, backgroundColor: colors.bg }}>
           <View style={[styles.topBar, { borderBottomWidth: 1, borderBottomColor: colors.border }]}>
             <Text style={{ color: colors.text, fontWeight: "700", flex: 1 }}>
               Verify &amp; Close when loaded
             </Text>
-            <TouchableOpacity onPress={() => { setWebViewOpen(false); void load(); }}>
+            <TouchableOpacity
+              onPress={() => {
+                setWebViewOpen(false);
+                if (webViewParsedRef.current) {
+                  setDetails(webViewParsedRef.current);
+                  setError(null);
+                  setLoading(false);
+                } else {
+                  void load();
+                }
+              }}
+            >
               <X size={20} color={colors.text} />
             </TouchableOpacity>
           </View>
-          {manga.webUrl && <WebView source={{ uri: manga.webUrl }} style={{ flex: 1 }} />}
+          {manga.webUrl && (
+            <WebView
+              ref={webViewRef}
+              source={{ uri: manga.webUrl }}
+              style={{ flex: 1 }}
+              javaScriptEnabled
+              domStorageEnabled
+              onLoadEnd={() => {
+                if (manga.sourceId !== "asurascans") return;
+                webViewRef.current?.injectJavaScript(`
+                  (function() {
+                    var tries = 0;
+                    function check() {
+                      tries++;
+                      var isCf = (document.title || "").indexOf("Just a moment") !== -1;
+                      var hasChapters = document.querySelectorAll('a[href*="/chapter/"]').length > 0;
+                      if (!isCf && hasChapters) {
+                        window.ReactNativeWebView.postMessage(JSON.stringify({
+                          type: "asura_html",
+                          html: document.documentElement.outerHTML
+                        }));
+                        return;
+                      }
+                      if (tries < 20) setTimeout(check, 500);
+                    }
+                    check();
+                  })();
+                  true;
+                `);
+              }}
+              onMessage={(event: { nativeEvent: { data: string } }) => {
+                try {
+                  const msg = JSON.parse(event.nativeEvent.data);
+                  if (msg?.type === "asura_html" && typeof msg.html === "string" && manga.sourceId === "asurascans") {
+                    const parsed = parseAsuraDetailsHtml(manga.id, msg.html);
+                    if (parsed.chapters.length > 0) {
+                      webViewParsedRef.current = parsed;
+                      setDetails(parsed);
+                      setError(null);
+                      setLoading(false);
+                      setWebViewOpen(false);
+                    }
+                  }
+                } catch {}
+              }}
+            />
+          )}
         </View>
       </Modal>
     </View>

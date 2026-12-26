@@ -85,29 +85,15 @@ export async function browseAsura(params: {
   }
 }
 
-export async function getAsuraDetails(slug: string): Promise<MangaDetails> {
+export function parseAsuraDetailsHtml(slug: string, html: string): MangaDetails {
   const url = `${BASE}/comics/${encodeURIComponent(slug)}`;
-  const res = await fetch(url, {
-    headers: { "User-Agent": UA, Referer: `${BASE}/` },
-  });
-  if (!res.ok) {
-    throw new Error(
-      res.status === 403
-        ? "Asura Scans requested browser verification. Tap 'Open in WebView' to verify once."
-        : `Asura Scans error (${res.status})`
-    );
-  }
-  const html = await res.text();
+  const ogTitle = html.match(/<meta[^>]+property="og:title"[^>]+content="([^"]+)"/i);
+  const ogDesc = html.match(/<meta[^>]+property="og:description"[^>]+content="([^"]+)"/i);
+  const ogImg = html.match(/<meta[^>]+property="og:image"[^>]+content="([^"]+)"/i);
 
-  const ogTitle = html.match(/<meta property="og:title" content="([^"]+)"/);
-  const ogDesc = html.match(/<meta property="og:description" content="([^"]+)"/);
-  const ogImg = html.match(/<meta property="og:image" content="([^"]+)"/);
-
+  const escapedSlug = slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const chRe = new RegExp(
-    `href="(\\/comics\\/${slug.replace(
-      /[.*+?^${}()|[\]\\]/g,
-      "\\$&"
-    )}\\/chapter\\/([^"?#]+))"`,
+    `href="([^"]*\\/comics\\/${escapedSlug}\\/chapter\\/([^"?#]+))"`,
     "g"
   );
 
@@ -145,6 +131,22 @@ export async function getAsuraDetails(slug: string): Promise<MangaDetails> {
     description: ogDesc ? decodeHtml(ogDesc[1]) : "Asura Scans series.",
     chapters,
   };
+}
+
+export async function getAsuraDetails(slug: string): Promise<MangaDetails> {
+  const url = `${BASE}/comics/${encodeURIComponent(slug)}`;
+  const res = await fetch(url, {
+    headers: { "User-Agent": UA, Referer: `${BASE}/` },
+  });
+  if (!res.ok) {
+    throw new Error(
+      res.status === 403
+        ? "Asura Scans requested browser verification. Tap 'Open in WebView' to verify once."
+        : `Asura Scans error (${res.status})`
+    );
+  }
+  const html = await res.text();
+  return parseAsuraDetailsHtml(slug, html);
 }
 
 export async function getAsuraPages(chapterId: string): Promise<PageItem[]> {
